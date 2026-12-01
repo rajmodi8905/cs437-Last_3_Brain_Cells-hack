@@ -5,6 +5,7 @@ import { plainMessage } from '../../src/app/plainError';
 import { enterViewer } from '../../src/app/viewerHistory';
 import { bytes } from '../../src/ui/hooks';
 import { getAutoSync, syncSummary } from '../client/autosync';
+import { EncryptionPanel, IncludeLibrary } from './EncryptionPanel';
 
 const kindNames: Record<string, string> = {
   image: 'Image',
@@ -271,21 +272,18 @@ export function AutoSyncSection({
                 cloud content. Read the <a href="#/privacy">Privacy Policy</a> and{' '}
                 <a href="#/terms">Terms and Conditions</a> before including your library.
               </p>
-              <button
-                className="button primary"
-                disabled={busy}
-                onClick={act(async () => {
-                  if (await controller.include())
-                    notify('Your library is included. Changes on this device now sync.');
-                })}
-              >
-                Include this device&apos;s library
-              </button>
+              <IncludeLibrary
+                controller={controller}
+                encrypted={view.encryption.on}
+                notify={notify}
+              />
             </>
           ) : view.paused ? (
             <p role="status">
               Sync is paused on this device. Nothing is sent or received until you resume.
             </p>
+          ) : view.encryption.on && !view.encryption.unlocked ? (
+            <p role="status">Auto-sync is waiting for your library&apos;s key on this device.</p>
           ) : (
             <p role="status">
               Auto-sync is on. {view.syncedCount} item{view.syncedCount === 1 ? '' : 's'} synced
@@ -296,6 +294,9 @@ export function AutoSyncSection({
             <p className="notice error">
               Sync is paused: this account is linked to a different library on this device.
             </p>
+          )}
+          {view.included && !view.needsResync && (
+            <EncryptionPanel controller={controller} encryption={view.encryption} notify={notify} />
           )}
           {view.conflicts.map((conflict) => (
             <p className="notice" key={`${conflict.title}-${conflict.remoteTitle}`}>
@@ -317,6 +318,9 @@ export function AutoSyncSection({
                         <span className="item-meta">
                           {kindNames[item.kind ?? ''] ?? 'Item'} · {bytes(item.byteLength ?? 0)}
                           {kept ? ' · Kept offline' : ''}
+                          {view.encryption.on && view.botItems.includes(item.globalId)
+                            ? ' · Sent through Telegram, readable by the pilot service'
+                            : ''}
                         </span>
                       </div>
                       <div className="cloud-item-actions">

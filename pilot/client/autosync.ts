@@ -14,7 +14,7 @@ import {
 import { applyEntry, type BotChannel, type SignInResult } from './entry';
 import { IndexedDbSyncStateStore } from './idb';
 import { repositoryLibrary } from './library';
-import { SyncEngine, type SyncResult } from './sync';
+import { SyncEngine, type PairingProgress, type SyncResult } from './sync';
 import type { SyncSnapshot } from './types';
 
 export interface AutoSyncView {
@@ -43,6 +43,13 @@ export interface AutoSyncView {
   offlineIds: string[];
   /** Sign-out could not reach the server, so its session may still be valid. */
   signOutPending: boolean;
+  /**
+   * End-to-end encryption of the cloud library, as of the last sync pass: whether it is on,
+   * and whether this device has the key (docs/pilot/e2ee-design.md).
+   */
+  encryption: { on: boolean; unlocked: boolean };
+  /** Items the Telegram bot saved; in an encrypted library they are labelled as readable. */
+  botItems: string[];
   error?: string;
   /** How a Google sign-in that came back without a session ended. */
   signInResult?: string;
@@ -61,6 +68,8 @@ const SIGNED_OUT_VIEW = {
   paused: false,
   needsResync: false,
   offlineIds: [],
+  encryption: { on: false, unlocked: false },
+  botItems: [],
 } satisfies Partial<AutoSyncView>;
 
 /** The engine hook search uses to include cloud items (see LocalEngine.extraSegments). */
@@ -112,6 +121,8 @@ export class AutoSyncController {
     needsResync: false,
     offlineIds: [],
     signOutPending: false,
+    encryption: { on: false, unlocked: false },
+    botItems: [],
   };
   private listeners = new Set<() => void>();
   private engine?: SyncEngine;
@@ -343,6 +354,7 @@ export class AutoSyncController {
       state: this.state,
       remoteIndex: this.state.remoteIndex,
       offline: this.state.offline,
+      vaultSecret: this.state.vaultSecret,
       libraryId,
     });
     const engine = this.engine;
@@ -362,6 +374,28 @@ export class AutoSyncController {
     this.startLoop();
     await this.syncNow();
     return true;
+  }
+
+  /**
+   * Includes this device's library with end-to-end encryption on from the start. Encryption is
+   * turned on first and the library is included only once that worked, so its first upload is
+   * already sealed and nothing of it is ever uploaded readable. Resolves true once included.
+   */
+  async includeEncrypted(): Promise<boolean> {
+    const engine = this.engine;
+    const session = this.session;
+    if (!engine || !session) return false;
+    try {
+      await this.onAccount(() => engine.turnOnEncryption(session.vault.epoch));
+    } catch (cause) {
+      if (cause instanceof ApiFailure && cause.code === 'INVALID_INPUT')
+        throw new Error(
+          "Your cloud library is already end-to-end encrypted. Include this device's library, then enter its recovery code.",
+          { cause },
+        );
+      throw cause;
+    }
+    return this.include();
   }
 
   /**
@@ -458,6 +492,7 @@ export class AutoSyncController {
     return exportCloudVault({
       api: this.api.forAccount(session.account),
       epoch: session.vault.epoch,
+      vault: await this.engine?.sealedReader(),
       assertAccount: () => {
         if (this.session !== session)
           throw new Error('Your account changed. Start the export again.');
@@ -495,6 +530,65 @@ export class AutoSyncController {
     const engine = this.engine;
     if (engine) await this.onAccount(() => engine.deleteCloudItem(globalId));
     if (this.state) await this.refresh(await this.state.load());
+  }
+
+  // End-to-end encryption (docs/pilot/e2ee-design.md). Each acts on this account's engine; a
+  // step that gives this device the key runs a sync pass so the library appears at once.
+
+  private requireEngine() {
+    if (!this.engine) throw new Error('Sign in first.');
+    return this.engine;
+  }
+
+  /** The recovery code to write down, before encryption is turned on (also before including). */
+  prepareEncryption() {
+    const engine = this.requireEngine();
+    const epoch = this.session?.vault.epoch;
+    return this.onAccount(() => engine.prepareEncryption(epoch));
+  }
+
+  async turnOnEncryption() {
+    const engine = this.requireEngine();
+    await this.onAccount(() => engine.turnOnEncryption());
+    await this.syncNow();
+  }
+
+  async unlock(code: string) {
+    await this.requireEngine().unlock(code);
+    await this.syncNow();
+  }
+
+  recoveryCode() {
+    return this.requireEngine().recoveryCode();
+  }
+
+  startPairing() {
+    const engine = this.requireEngine();
+    return this.onAccount(() => engine.startPairing());
+  }
+
+  claimPairing(code: string) {
+    const engine = this.requireEngine();
+    return this.onAccount(() => engine.claimPairing(code));
+  }
+
+  async pairingStep() {
+    const engine = this.requireEngine();
+    return this.afterPairing(await this.onAccount(() => engine.pairingStep()));
+  }
+
+  async confirmPairing() {
+    const engine = this.requireEngine();
+    return this.afterPairing(await this.onAccount(() => engine.confirmPairing()));
+  }
+
+  async cancelPairing() {
+    await this.engine?.cancelPairing();
+  }
+
+  private async afterPairing(progress: PairingProgress) {
+    if (progress.stage === 'done') await this.syncNow();
+    return progress;
   }
 
   async removeCloudLibrary() {
@@ -602,6 +696,9 @@ export class AutoSyncController {
 
   private async refresh(snapshot: SyncSnapshot) {
     const offlineIds = (await this.engine?.offlineIds()) ?? [];
+    let encryption = (await this.engine?.encryption()) ?? { on: false, unlocked: false };
+    // Before this device's first pass, the session says whether the library is encrypted.
+    if (!encryption.on && this.session?.e2ee) encryption = { on: true, unlocked: false };
     const live = snapshot.mappings.filter((m) => m.state !== 'deleted');
     const mapped = new Set(live.map((m) => m.globalId));
     this.set({
@@ -609,6 +706,8 @@ export class AutoSyncController {
       paused: !!snapshot.paused,
       needsResync: !!snapshot.needsResync,
       offlineIds,
+      encryption,
+      botItems: snapshot.botItems ?? [],
       syncedCount: live.filter((m) => m.state === 'synced').length,
       cloudOnly: Object.values(snapshot.catalogue)
         .filter((item) => !mapped.has(item.globalId))
