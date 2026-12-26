@@ -1,6 +1,6 @@
 # Pilot specification: account Auto-sync
 
-These statements cover only the one-month Auto-sync pilot. The root `SPEC.md` (S1 to S15) and its tests stay unchanged and must keep passing; nothing here replaces them. A statement is green only when its test runs against real behavior. Emulators and test identities are allowed during development, but hosted claims (P13, P14) need the real Azure deployment and real signed-in browsers.
+These statements cover Auto-sync, the optional account and cloud library, and the server behind it. The root `SPEC.md` (S1 to S17) has its own tests, which must keep passing; nothing here replaces them. A statement is green only when its test runs against real behavior. Emulators and test identities are allowed during development, but hosted claims (P13, P14, and HTTPS and Google sign-in in P16) need a real server and real signed-in browsers. The Azure server they were first checked on ended on 6 December 2026.
 
 The wire format, states and limits referred to below are defined in [protocol.md](protocol.md). Machine-checkable types live in `pilot/contract/`.
 

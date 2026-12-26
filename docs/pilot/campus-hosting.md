@@ -1,0 +1,254 @@
+# AnyRecall on a campus server
+
+How to run AnyRecall with Auto-sync on one Linux server, without a cloud account. It is written for whoever looks after the server, such as the team that runs INSIIT's.
+
+**Status, 26 December 2026:** no campus server runs this yet. `npm run test:pilot:campus` sets one up in Docker behind nginx and checks it end to end. HTTPS and a real Google sign-in can only be checked on the real server, in [step 7](#7-check-it).
+
+## What runs where
+
+```mermaid
+flowchart LR
+  subgraph Device["Student's device"]
+    App["AnyRecall<br/>library, models, search"]
+  end
+  Google["Google sign-in"]
+  subgraph Server["Campus server"]
+    Nginx["nginx<br/>HTTPS, port 443"]
+    subgraph Compose["Docker Compose"]
+      Api["app<br/>127.0.0.1:4600"]
+      Database["PostgreSQL<br/>no open port"]
+    end
+    Files[("files/<br/>originals, search indexes")]
+    Rows[("postgres/<br/>accounts, item details")]
+    Backups[("backups<br/>last 14 days of the database")]
+  end
+  App --> Nginx --> Api
+  Api --> Files
+  Api --> Database --> Rows
+  Api --> Backups
+  App -.-> Google
+  Api -.-> Google
+
+  classDef actor fill:#E0F2FE,stroke:#0369A1,color:#0C4A6E;
+  classDef edge fill:#FFEDD5,stroke:#C2410C,color:#7C2D12;
+  classDef runtime fill:#DCFCE7,stroke:#15803D,color:#14532D;
+  classDef data fill:#FEF9C3,stroke:#A16207,color:#713F12;
+  class App,Google actor;
+  class Nginx edge;
+  class Api,Database runtime;
+  class Files,Rows,Backups data;
+```
+
+Reading files, the AI models and search all run on students' devices. The server only keeps files and passes them on, so it needs no GPU. Devices download the models from Hugging Face, not from this server.
+
+## What you need
+
+- **A Linux server** with about 1.3 GB of memory for the two containers. Building the image takes up to 10 GB of disk. After that, each student can use up to 200 MB.
+- **Docker Engine 28 or later** with its Compose plugin. Older versions let other machines on the same network reach the app's local port and go around nginx ([moby/moby#45610](https://github.com/moby/moby/issues/45610)).
+- **nginx and Certbot.**
+- **A domain name** that points to the server, with ports 80 and 443 open. This guide uses `recall.example.org`.
+- **A Google OAuth client** of type "Web application", with this redirect address:
+
+  ```text
+  https://recall.example.org/api/v1/auth/google/callback
+  ```
+
+  AnyRecall asks Google only for the account's identity and email address, and lets in only `iitgn.ac.in` accounts. If the Google Cloud project belongs to IITGN's organisation, choose the audience **Internal**. Otherwise choose **External** and publish the app, because a project in testing is limited to a list of test users ([Google's guide](https://support.google.com/cloud/answer/15549945)). Do not reuse the Azure pilot's client secret.
+
+- **Someone who answers students.** The app shows their name and email address to everyone who uses Auto-sync.
+
+The commands below are for Ubuntu or Debian.
+
+## Set it up
+
+### 1. Get the code
+
+```sh
+sudo git clone https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack.git /opt/anyrecall
+cd /opt/anyrecall/pilot/deploy/campus
+```
+
+Run every later command in this folder.
+
+### 2. Make the folders
+
+If the data goes on its own disk, mount that at `/srv/anyrecall` first.
+
+```sh
+sudo install -d -m 700 /srv/anyrecall /srv/anyrecall/postgres
+sudo install -d -m 700 -o 1000 -g 1000 /srv/anyrecall/files /srv/anyrecall-backups
+```
+
+The app runs as user 1000. On its first start it puts a file named `.anyrecall-store` in `files` and in the backup folder. If that file is missing later, the app does not start, so a disk that is not mounted never looks like an empty library.
+
+### 3. Store the two secrets
+
+```sh
+sudo install -d -m 700 /etc/anyrecall /etc/anyrecall/secrets
+openssl rand -base64 32 | sudo tee /etc/anyrecall/secrets/database_password > /dev/null
+sudo nano /etc/anyrecall/secrets/google_client_secret
+sudo chmod 444 /etc/anyrecall/secrets/database_password /etc/anyrecall/secrets/google_client_secret
+```
+
+Only root can open the folder. Inside it the files are readable because each container runs as its own user, and gets only the secrets it needs.
+
+### 4. Fill in the settings
+
+```sh
+sudo install -m 600 campus.env.example .env
+sudo nano .env
+```
+
+| Setting                  | Value                                                                         |
+| ------------------------ | ----------------------------------------------------------------------------- |
+| `PILOT_DOMAIN`           | `recall.example.org`, without `https://`                                      |
+| `PILOT_GOOGLE_CLIENT_ID` | The OAuth client's ID                                                         |
+| `PILOT_OPERATOR_NAME`    | Who runs the server, as students should see it                                |
+| `PILOT_OPERATOR_CONTACT` | An email address students can write to                                        |
+| `PILOT_ENDS_AT`          | When the service ends, in UTC. Leave it blank if no end is planned            |
+| Everything else          | Works as it is. The comments in the file explain the folders, port and limits |
+
+### 5. Set up nginx and HTTPS
+
+```sh
+sudo cp nginx.conf.example /etc/nginx/sites-available/anyrecall
+sudo nano /etc/nginx/sites-available/anyrecall
+```
+
+Set `server_name` to your domain. Change the port in `proxy_pass` too if you changed `HOST_PORT`. Then:
+
+```sh
+sudo ln -s /etc/nginx/sites-available/anyrecall /etc/nginx/sites-enabled/
+sudo nginx -t
+sudo systemctl reload nginx
+sudo certbot --nginx -d recall.example.org
+```
+
+Certbot gets the certificate, adds it to the site and redirects `http://` to `https://`. `sudo certbot renew --dry-run` checks that renewal will work.
+
+### 6. Start it
+
+```sh
+sudo docker compose up -d --build --wait
+```
+
+The first build takes several minutes. The command returns when both containers are healthy, and they start again by themselves after a reboot. If the app does not start, `sudo docker compose logs app` names the setting or folder that is wrong.
+
+If the server is too small to build the image, build it on another computer, from the top folder of the code:
+
+```sh
+docker build --platform linux/amd64 -f pilot/deploy/Dockerfile --target runtime -t anyrecall-campus .
+docker save anyrecall-campus | ssh SERVER sudo docker load
+```
+
+Then start it on the server with `sudo docker compose up -d --no-build --wait`.
+
+### 7. Check it
+
+- `curl https://recall.example.org/api/v1/config` answers with `"signIn":"google"` and your name and contact.
+- In the app, **Settings → Set up Auto-sync** signs in an IITGN account, and refuses a personal Gmail account.
+- A note saved on one device opens on a second one.
+- From another computer, `curl http://recall.example.org:4600` fails.
+- `backup list`, from the next section, shows one backup.
+
+Then give INSIIT the address, so that its tile and "Save to AnyRecall" buttons appear: see [AnyRecall in the INSIIT app](../integration/insiit/README.md).
+
+## Back it up
+
+The app backs up its database each time it starts and then once a day, and keeps the newest 14 backups. This shell function runs the backup commands:
+
+```sh
+backup() { sudo docker compose run --rm --no-deps app /app/server/backup.mjs "$@"; }
+```
+
+| Command                | What it does                                                               |
+| ---------------------- | -------------------------------------------------------------------------- |
+| `backup list`          | Lists the backups, newest first                                            |
+| `backup now`           | Makes one now                                                              |
+| `backup verify`        | Checks that every item's original and search index are in the files folder |
+| `backup restore <key>` | Fills an empty database from a backup                                      |
+
+These backups hold accounts and item details, not students' files. Copy both folders to another machine every day, as root:
+
+```sh
+test -f /srv/anyrecall/files/.anyrecall-store &&
+  rsync -a --delete /srv/anyrecall-backups/ BACKUP_HOST:anyrecall/backups/ &&
+  rsync -a --delete /srv/anyrecall/files/ BACKUP_HOST:anyrecall/files/
+```
+
+The first line stops the copy when the disk is not mounted; otherwise an empty folder would erase the good copy. The backups go first, so that every file they name is still there when the files are copied, unless a student has deleted it.
+
+Whoever runs the other machine can read these copies, except in libraries with end-to-end encryption. If that machine keeps older versions of them, keep those for 14 days at most: the Privacy Policy promises that deleted content is gone from every copy after 28 days.
+
+## Restore it
+
+**On the same server**, when the database is lost or damaged:
+
+```sh
+sudo docker compose down
+sudo mv /srv/anyrecall/postgres /srv/anyrecall/postgres-old
+sudo install -d -m 700 /srv/anyrecall/postgres
+sudo docker compose up -d --wait postgres
+backup list
+backup restore database/2027-01-31T20-30-00Z.jsonl.gz
+sudo docker compose up -d --wait
+```
+
+`backup restore` prints `Restored` when the database is filled. It then lists any original that is missing, which is normal for items deleted after the backup, and ends with an error code if there are any. Delete `postgres-old` once everything works, because it holds students' data.
+
+**On another server:**
+
+1. On the old server, run `sudo docker compose stop app`, then `backup now`.
+2. On the new server, follow steps 1 to 5 above.
+3. Copy `/srv/anyrecall/files/` and `/srv/anyrecall-backups/` to the new server with `rsync -a` as root, which keeps the owners. If they came through a machine where you are not root, run `sudo chown -R 1000:1000` on both.
+4. Run the commands above from `sudo docker compose up -d --wait postgres` on.
+5. Point the domain name to the new server.
+
+**What students notice** after a restore, or after an earlier snapshot of the whole server is put back:
+
+- They stay signed in, unless they signed in after the backup.
+- At its next sync each device compares its library with the server. It sends again what it had saved or renamed since the backup, and no one has to do anything.
+- Items deleted since the backup are listed again, though they may not open. Students can delete them again.
+- An item saved since the backup is lost if the device that saved it is gone. A copy that another device kept offline stays on that device.
+
+## Update it
+
+```sh
+backup now
+sudo git -C /opt/anyrecall pull
+sudo docker compose up -d --build --wait
+```
+
+The app is away for a few seconds. Devices keep their changes and send them when it is back. A new version can change the database, so to go back to the old version, check it out and restore the backup you just made. `sudo docker image prune` removes the images that are no longer used.
+
+## Look after it
+
+- **Is it running?** `sudo docker compose ps` shows both containers as healthy.
+- **Logs:** `sudo docker compose logs --since 1h app`. They contain no titles, file names or addresses.
+- **Disk space:** below 2 GB of free space the app refuses new files. Devices keep them and try again later. Nothing already stored is harmed.
+- **Security updates** for nginx, Docker and the system are yours. Node and PostgreSQL come with this repository, so update it too.
+
+## How many students it can serve
+
+These are estimates from the limits in `.env`; no load test has been run. An open app makes one request every 15 seconds, and a campus network often looks like one address from outside. The settings allow 100 requests a second for each address, which is about 1,500 open devices, and 60 sign-ins a minute. Disk space usually runs out first: 100 students who fill their space need 20 GB.
+
+## Close it down
+
+1. At least a month before, set `PILOT_ENDS_AT` and run `sudo docker compose up -d --wait`. Settings then shows the date and asks students to export.
+2. After that date, run `sudo docker compose down` and remove the nginx site.
+3. Delete `/srv/anyrecall`, `/srv/anyrecall-backups`, `/etc/anyrecall` and every copy on other machines, and the OAuth client at Google.
+
+Libraries saved on students' devices are not affected.
+
+## What differs from the Azure pilot
+
+The [Azure pilot](deployment.md) ended on 6 December 2026.
+
+|                       | Azure pilot                                 | Campus server                                        |
+| --------------------- | ------------------------------------------- | ---------------------------------------------------- |
+| Files                 | Private Azure Blob storage                  | A folder on the server                               |
+| Encrypted on the disk | Yes, by Azure                               | Only if you encrypt the disk                         |
+| A deleted file        | Recoverable by the operator for 28 days     | Gone at once, except in copies you made              |
+| HTTPS                 | Caddy                                       | nginx and Certbot                                    |
+| Bots                  | Telegram and WhatsApp                       | None                                                 |
+| Test                  | Automated tests and checks on the live site | Automated tests in Docker, then step 7 on the server |

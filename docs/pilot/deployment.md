@@ -1,5 +1,7 @@
 # Azure pilot deployment
 
+**The Azure pilot ended on 6 December 2026 at 17:47 IST (12:17 UTC),** when its VM stopped itself. This page is the record of how it ran. To run AnyRecall on a campus server, use [campus-hosting.md](campus-hosting.md). The VM's disks, public IP address and storage account can still cost money until they are removed: see [the cutoff section](#one-month-compute-cutoff).
+
 This runbook applies to the separate `pilot/auto-sync` worktree. It does not deploy the completed coursework branch. Record the exact source, local changes, image IDs, archive SHA-256, Azure resource IDs, hostname and actual validation for each release. Creating these files does not itself publish a release.
 
 ## Runtime and data

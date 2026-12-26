@@ -1,5 +1,16 @@
 # UI review
 
+## Hosting, save links and INSIIT, 26 December 2026
+
+Scope: three small additions in the existing design; no existing screen was restyled. Checked in Chromium at phone (390 px) and desktop widths.
+
+| Before                                                                                                   | After                                                                                                                        | Why                                                                                             |
+| -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Settings did not say who runs the server. The policy named Azure and one fixed end date.                 | With Auto-sync set up, Settings names who runs the server, links their email address and gives the end date if there is one. | A student has to know who holds their files and whom to ask.                                    |
+| Saving an announcement meant copying it, opening AnyRecall, choosing Note and pasting.                   | A link opens Add with the note filled in and says where it came from. Nothing is stored until **Save locally**.              | Copying between two apps on a phone is slow. The student still sees the note before it is kept. |
+| -                                                                                                        | If a note was already started, the app asks whether to keep it or use the new one, and scrolls the question into view.       | A link must never replace someone's writing.                                                    |
+| After opening from INSIIT, signing in took Settings, **Set up Auto-sync**, then **Sign in with Google**. | The Library shows one button to Google sign-in and **Not now**, which is remembered.                                         | The most common next step is one tap, and declining it once is enough.                          |
+
 ## Phone layout refinement, 9 November 2026
 
 Scope: polish the existing phone interface and cloud rows, preserving the established warm-paper, ink and orange design. Source: working changes on `codex/mobile-polish`, based on merged `main` at `29e8c0319d11c3eed21c282c8b827165679e3d2b`. This source has not been deployed by this session.
