@@ -7,7 +7,7 @@ import type { HostingInfo } from '../contract/hosting';
 import {
   ApiFailure,
   createApiClient,
-  isAccountChanged,
+  isSessionChanged,
   type ApiClient,
   type ChangeItem,
   type SessionInfo,
@@ -39,6 +39,8 @@ export interface AutoSyncView {
   /** Cloud items that are not saved on this device. */
   cloudOnly: ChangeItem[];
   conflicts: { title: string; remoteTitle: string }[];
+  /** Titles of this device's items that the server refused; Sync now sends them again. */
+  refused: string[];
   blocked: boolean;
   /** Sync paused on this device. */
   paused: boolean;
@@ -61,6 +63,7 @@ export interface AutoSyncView {
 }
 
 const SYNC_EVERY_MS = 15_000;
+const RETRYING_MESSAGE = 'Some changes could not be sent yet. Retrying.';
 /** Nothing of an account left on screen. */
 const SIGNED_OUT_VIEW = {
   email: undefined,
@@ -69,6 +72,7 @@ const SIGNED_OUT_VIEW = {
   syncedCount: 0,
   cloudOnly: [],
   conflicts: [],
+  refused: [],
   blocked: false,
   paused: false,
   needsResync: false,
@@ -122,6 +126,7 @@ export class AutoSyncController {
     syncedCount: 0,
     cloudOnly: [],
     conflicts: [],
+    refused: [],
     blocked: false,
     paused: false,
     needsResync: false,
@@ -466,9 +471,12 @@ export class AutoSyncController {
   /**
    * One sync pass at a time; later calls wait for the current one. Resolves with the pass's
    * result, or undefined when it did not run or failed (the view then explains why).
+   * `retryRefused` is for when the student asks for it: it sends refused items again, in a pass of
+   * its own when one is running that does not.
    */
-  syncNow(): Promise<SyncResult | undefined> {
-    if (this.running) return this.running;
+  syncNow(retryRefused = false): Promise<SyncResult | undefined> {
+    if (this.running)
+      return retryRefused ? this.running.then(() => this.syncNow(true)) : this.running;
     let changed = false;
     this.running = (async () => {
       if (!this.engine || !this.state) return undefined;
@@ -479,39 +487,45 @@ export class AutoSyncController {
           // A WhatsApp vault lists its items before (and without) including this device.
           session?.kind === 'whatsapp' && !this.view.included
             ? this.engine!.browse(session.vault.epoch)
-            : this.engine!.runOnce(),
+            : this.engine!.runOnce(retryRefused),
         );
         if (!result) return undefined;
         this.set({
           blocked: result.blocked === 'library-mismatch',
           error: result.quotaExceeded
             ? 'Your cloud library is full. New items wait on this device until you delete something from the cloud library.'
-            : result.failed
-              ? 'Some changes could not be sent yet. Retrying.'
+            : result.failed > (result.refused ?? 0)
+              ? RETRYING_MESSAGE
               : undefined,
         });
         return result;
       } catch (cause) {
-        if (isAccountChanged(cause)) changed = true;
+        if (isSessionChanged(cause)) changed = true;
         else this.set({ error: messageFor(cause) });
         return undefined;
       } finally {
         await this.refresh(await this.state.load());
         this.set({ syncing: false });
         this.running = undefined;
-        if (changed) await this.followAccountChange();
+        if (changed) {
+          const { engine } = this;
+          await this.followSession();
+          // Still the same student, signed in again in another tab: the next pass sends the rest.
+          if (engine && this.engine === engine) this.set({ error: RETRYING_MESSAGE });
+        }
       }
     })();
     return this.running;
   }
 
   /**
-   * Another tab signed in as a different account, and this browser's one session cookie is now
-   * theirs: this tab stops using the old account's state and shows the account signed in now,
-   * as every other tab does. Nothing of the new account was written to the old one's state,
-   * because the server refused the old engine's requests.
+   * The browser's one session changed. If another tab signed in as a different account, this tab
+   * stops using the old account's state and shows the account signed in now, as every other tab
+   * does; if the session ended, it shows that. Nothing of a new account was written to the old
+   * one's state, because the server refused the old engine's requests. If the same student signed
+   * in again, asking for the session is enough: the client then has its new CSRF token.
    */
-  private async followAccountChange() {
+  private async followSession() {
     let session: SessionInfo | undefined;
     try {
       session = await this.api.restoreSession();
@@ -528,12 +542,12 @@ export class AutoSyncController {
     this.set({ ...SIGNED_OUT_VIEW, status: 'signed-out' });
   }
 
-  /** Runs an action on the engine; a refusal because the account changed follows the change. */
+  /** Runs an action on the engine; a refusal because the session changed follows the change. */
   private async onAccount<T>(work: () => Promise<T>): Promise<T> {
     try {
       return await work();
     } catch (cause) {
-      if (isAccountChanged(cause)) await this.followAccountChange();
+      if (isSessionChanged(cause)) await this.followSession();
       throw cause;
     }
   }
@@ -781,6 +795,7 @@ export class AutoSyncController {
       conflicts: live
         .filter((m) => m.state === 'conflict')
         .map((m) => ({ title: m.syncedTitle, remoteTitle: m.remoteTitle ?? '' })),
+      refused: live.filter((m) => m.state === 'failed').map((m) => m.syncedTitle),
     });
   }
 }

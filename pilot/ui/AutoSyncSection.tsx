@@ -316,6 +316,14 @@ export function AutoSyncSection({
               device. Rename it here to keep one title.
             </p>
           ))}
+          {on && view.refused.length > 0 && (
+            <p className="notice">
+              {view.refused.length === 1
+                ? `The server did not accept “${view.refused[0]}”. It is`
+                : `The server did not accept ${view.refused.length} items, such as “${view.refused[0]}”. They are`}{' '}
+              still on this device. Choose Sync now to try again.
+            </p>
+          )}
           {view.cloudOnly.length > 0 && (
             <>
               <h3 id="cloud-library-title">In your cloud library</h3>
@@ -433,7 +441,7 @@ export function AutoSyncSection({
                     className="button secondary"
                     disabled={busy}
                     onClick={act(async () => {
-                      const summary = syncSummary(await controller.syncNow());
+                      const summary = syncSummary(await controller.syncNow(true));
                       if (summary) notify(summary);
                     })}
                   >

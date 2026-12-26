@@ -28,11 +28,13 @@ export class ApiFailure extends Error {
 }
 
 /**
- * The browser's session now belongs to another account than the one this client was bound to
- * (another tab signed in as someone else). Nothing was read or changed.
+ * The browser's session is not the one this client knows: it ended, the student signed in again in
+ * another tab, or another account did. Nothing was read or changed, and it says nothing about the
+ * item the request was for.
  */
-export const isAccountChanged = (cause: unknown) =>
-  cause instanceof ApiFailure && cause.code === 'ACCOUNT_CHANGED';
+export const isSessionChanged = (cause: unknown) =>
+  cause instanceof ApiFailure &&
+  ['ACCOUNT_CHANGED', 'UNAUTHENTICATED', 'FORBIDDEN'].includes(cause.code);
 
 export interface SessionInfo {
   csrf: string;

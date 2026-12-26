@@ -41,8 +41,9 @@ async function inMemory(): Promise<Data> {
   return {
     store,
     backup: async () => {
-      const { vaults, sessions } = store as unknown as Record<'vaults' | 'sessions', object>;
-      const saved = structuredClone({ vaults, sessions });
+      type Tables = Record<'vaults' | 'sessions' | 'uploads' | 'received', object>;
+      const { vaults, sessions, uploads, received } = store as unknown as Tables;
+      const saved = structuredClone({ vaults, sessions, uploads, received });
       return async () => Object.assign(new MemoryPilotStore(), saved);
     },
   };
@@ -84,7 +85,8 @@ async function serve(store: PilotStore, objects: ObjectStore = new MemoryObjectS
 }
 type Server = Awaited<ReturnType<typeof serve>>;
 
-const original = (title: string) => new TextEncoder().encode(`%PDF-1.4 ${title} `.repeat(3000));
+/** Long enough to be sent in at least four parts. */
+const original = (title: string) => new TextEncoder().encode(`%PDF-1.4 ${title} `.repeat(6000));
 const index = (axis: number) => [
   {
     modality: 'text' as const,
@@ -104,6 +106,8 @@ class Device {
   private vaultSecret = new MemoryVaultSecretStore();
   /** Everything this device sent, to look for text that must not leave it. */
   readonly sent: string[] = [];
+  /** Loses the network right before the first request that matches. */
+  private lostBefore?: RegExp;
   api!: ApiClient;
   engine!: SyncEngine;
   epoch!: number;
@@ -112,7 +116,10 @@ class Device {
     this.api = createApiClient({
       base: server.base,
       fetch: (input, init = {}) => {
-        if (init.body) this.sent.push(Buffer.from(init.body as Uint8Array).toString('latin1'));
+        const line = `${init.method ?? 'GET'} ${new URL(String(input)).pathname}`;
+        if (this.lostBefore?.test(line)) this.net.controls.down = true;
+        if (init.body && !this.net.controls.down)
+          this.sent.push(Buffer.from(init.body as Uint8Array).toString('latin1'));
         return this.net.fetchImpl(input, init);
       },
     });
@@ -141,6 +148,15 @@ class Device {
     await this.engine.include(this.epoch);
     for (let pass = 0; pass < 2; pass++)
       expect(await this.engine.runOnce()).toMatchObject({ failed: 0, conflicts: 0 });
+  }
+
+  /** One pass that loses the network right before the first request that matches. */
+  async syncUntil(lostBefore: RegExp) {
+    await this.engine.include(this.epoch);
+    this.lostBefore = lostBefore;
+    expect((await this.engine.runOnce()).failed).toBe(1);
+    this.lostBefore = undefined;
+    this.net.controls.down = false;
   }
 
   async titles() {
@@ -384,6 +400,178 @@ describe.each(kinds)('P16 devices and an older backup, $where', ({ open, skip })
         expect([...phone.sent, ...laptop.sent].filter((body) => body.includes(title))).toEqual([]);
     },
   );
+
+  it.skipIf(skip)('starts an upload over that had gone further than the backup knows', async () => {
+    const { phone, laptop, backup } = await start();
+    phone.save('Lecture recording');
+    await phone.syncUntil(/PUT .*\/chunks\/1$/);
+    const restore = await backup();
+    await phone.syncUntil(/PUT .*\/chunks\/3$/);
+    const restored = await restore();
+    await phone.connect(restored);
+    await phone.sync();
+    await laptop.connect(restored);
+    await laptop.sync();
+    const id = await laptop.cloudId('Lecture recording');
+    expect(await laptop.engine.download(id)).toEqual(original('Lecture recording'));
+  });
+
+  it.skipIf(skip)('starts an upload over that finished since, but got no answer', async () => {
+    const { phone, laptop, backup } = await start();
+    phone.save('Lecture recording');
+    await phone.syncUntil(/\/complete$/);
+    const restore = await backup();
+    phone.net.controls.loseResponse = /\/complete$/;
+    expect((await phone.engine.runOnce()).failed).toBe(1);
+    const restored = await restore();
+    await phone.connect(restored);
+    await phone.sync();
+    await laptop.connect(restored);
+    await laptop.sync();
+    expect(await laptop.titles()).toEqual(['Lecture recording']);
+  });
+
+  it.skipIf(skip)('finishes an upload that the backup has, though no answer came', async () => {
+    const { phone, backup } = await start();
+    phone.save('Lecture recording');
+    await phone.engine.include(phone.epoch);
+    phone.net.controls.loseResponse = /\/complete$/;
+    expect((await phone.engine.runOnce()).failed).toBe(1);
+    await phone.connect(await (await backup())());
+    await phone.sync();
+    expect(await phone.titles()).toEqual(['Lecture recording']);
+    expect(phone.writes()).toEqual([expect.stringMatching(/^POST \/uploads\/.*\/complete$/)]);
+  });
+
+  it.skipIf(skip)(
+    'E1 starts an upload over sealed when it began before encryption was turned on',
+    async () => {
+      const { phone, backup } = await start();
+      phone.save('Locker plan');
+      await phone.sync();
+      const restore = await backup();
+      phone.save('Wifi password');
+      await phone.syncUntil(/PUT .*\/chunks\/1$/);
+      await phone.engine.turnOnEncryption();
+      const restored = await restore();
+      await phone.connect(restored);
+      await phone.sync();
+      expect(await phone.titles()).toEqual(['Locker plan', 'Wifi password']);
+      expect(phone.sent.filter((body) => body.includes('Wifi password'))).toEqual([]);
+      const stored = await restored.store.getAnyItem(OWNER, await phone.cloudId('Wifi password'));
+      expect(stored).toHaveProperty('sealed');
+    },
+  );
+
+  it.skipIf(skip)('asks only once for a search index that is gone', async () => {
+    const { phone, laptop, backup } = await start();
+    const menu = phone.save('Mess menu');
+    const rules = phone.save('Hostel rules');
+    phone.library.setIndex(menu, version, index(3));
+    phone.library.setIndex(rules, version, index(4));
+    await phone.sync();
+    const restore = await backup();
+    // One file goes, the other now belongs to a later title.
+    phone.library.remove(menu);
+    phone.library.setTitle(rules, 'Hostel rules 2026');
+    phone.library.setIndex(rules, version, index(4));
+    await phone.sync();
+
+    const restored = await restore();
+    await laptop.connect(restored);
+    await laptop.sync();
+    const asked = () => laptop.net.controls.log.filter((line) => line.endsWith('/index')).length;
+    expect(asked()).toBe(2);
+    expect(await laptop.engine.cloudSegments()).toEqual([]);
+    // Once the device that has them is back, both are right again.
+    await phone.connect(restored);
+    await phone.sync();
+    await laptop.sync();
+    expect(asked()).toBe(3);
+    expect(await laptop.engine.cloudSegments()).toHaveLength(1);
+  });
+
+  it.skipIf(skip)('E1 asks only once for a sealed search index that is gone', async () => {
+    const { phone, laptop, backup } = await start();
+    phone.save('Degree certificate');
+    const code = await phone.engine.turnOnEncryption(phone.epoch);
+    const menu = phone.save('Mess menu');
+    phone.library.setIndex(menu, version, index(3));
+    await phone.sync();
+    await laptop.engine.include(laptop.epoch);
+    await laptop.engine.runOnce();
+    await laptop.engine.unlock(code);
+    await laptop.sync();
+    expect(await laptop.engine.cloudSegments()).toHaveLength(1);
+    const restore = await backup();
+    phone.library.remove(menu);
+    await phone.sync();
+    await laptop.sync();
+
+    await laptop.connect(await restore());
+    await laptop.sync();
+    expect(laptop.net.controls.log.filter((line) => line.endsWith('/index'))).toHaveLength(1);
+    expect(await laptop.titles()).toEqual(['Degree certificate', 'Mess menu']);
+  });
+
+  it.skipIf(skip)(
+    'E4 stops asking for an original that went when its item was sealed since',
+    async () => {
+      const { phone, laptop, backup } = await start();
+      phone.save('Degree certificate');
+      await phone.sync();
+      const restore = await backup();
+      const code = await phone.engine.turnOnEncryption();
+      await phone.sync();
+      await laptop.engine.include(laptop.epoch);
+      await laptop.engine.runOnce();
+      await laptop.engine.unlock(code);
+      await laptop.sync();
+
+      // The server lists the readable item again, but its readable original went when it was sealed.
+      await laptop.connect(await restore());
+      await laptop.sync();
+      const asked = laptop.net.controls.log.length;
+      await laptop.sync();
+      expect(laptop.net.controls.log.slice(asked)).toEqual(['GET /changes', 'GET /changes']);
+      expect(await laptop.titles()).toEqual(['Degree certificate']);
+    },
+  );
+
+  describe('P10 files that the restored database does not name', () => {
+    /** A timetable with its index, saved after the backup; the files folder still has both. */
+    async function savedSince() {
+      const { phone, laptop, backup } = await start();
+      phone.save('Mess menu');
+      await phone.sync();
+      const restore = await backup();
+      const timetable = phone.save('Timetable');
+      phone.library.setIndex(timetable, version, index(3));
+      await phone.sync();
+      const restored = await restore();
+      const files = () => restored.objects.list(`${OWNER}/`);
+      expect(await files()).toHaveLength(3);
+      return { phone, laptop, restored, timetable, files };
+    }
+
+    it.skipIf(skip)('go when their own device deletes the item', async () => {
+      const { phone, restored, timetable, files } = await savedSince();
+      phone.library.remove(timetable);
+      await phone.connect(restored);
+      await phone.sync();
+      expect(await files()).toHaveLength(1);
+      expect(await phone.titles()).toEqual(['Mess menu']);
+    });
+
+    it.skipIf(skip)('go with the whole library, though their own device is lost', async () => {
+      const { laptop, restored, files } = await savedSince();
+      await laptop.connect(restored);
+      await laptop.sync();
+      expect(await laptop.titles()).toEqual(['Mess menu']);
+      await laptop.engine.removeCloudLibrary();
+      expect(await files()).toEqual([]);
+    });
+  });
 
   it.skipIf(skip)('knows a restored database from the one it was made from', async () => {
     const data = await open();

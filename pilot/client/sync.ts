@@ -43,7 +43,7 @@ import {
   type SealedMeta,
   type VaultKeys,
 } from '../contract/e2ee';
-import { ApiFailure, isAccountChanged, type ApiClient, type ChangeItem } from './api';
+import { ApiFailure, isSessionChanged, type ApiClient, type ChangeItem } from './api';
 import { emptySnapshot } from './types';
 import type {
   CloudSegment,
@@ -100,6 +100,8 @@ export interface SyncResult {
   deleted: number;
   conflicts: number;
   failed: number;
+  /** Those of the failed changes that the server refused, so they are not sent again by themselves. */
+  refused?: number;
   /** Index bundles this device published. */
   indexed: number;
   /** Plain cloud items this device sealed in place after encryption was turned on. */
@@ -125,6 +127,12 @@ const isTransient = (cause: unknown) =>
   cause.code === 'RATE_LIMITED' ||
   cause.code === 'INTERNAL_ERROR';
 
+/** For a request whose answer the server may no longer have. */
+const nothingIfGone = (cause: unknown) => {
+  if (cause instanceof ApiFailure && cause.code === 'NOT_FOUND') return undefined;
+  throw cause;
+};
+
 /** For a library at another epoch: nothing the server said about the old one holds for it. */
 function forgetListing(snapshot: SyncSnapshot) {
   Object.assign(snapshot, {
@@ -133,6 +141,16 @@ function forgetListing(snapshot: SyncSnapshot) {
     catalogue: {},
     e2ee: undefined,
   } satisfies Partial<SyncSnapshot>);
+}
+
+/** Lets what the server refused before be planned again. */
+function forgetRefusals(snapshot: SyncSnapshot) {
+  snapshot.mappings = snapshot.mappings.filter((mapping) => {
+    if (mapping.state !== 'failed') return true;
+    // It is in the cloud, so only a later change of it was refused. Otherwise it is new again.
+    if (mapping.syncedRevision !== undefined) mapping.state = 'synced';
+    return mapping.syncedRevision !== undefined;
+  });
 }
 
 /** Each item once, as its last change left it. */
@@ -250,8 +268,8 @@ export class SyncEngine {
         await this.cleanOffline(snapshot);
       }
     } catch (cause) {
-      // The browser now has another account's session: keep nothing, let the app follow it.
-      if (isAccountChanged(cause)) throw cause;
+      // Keep nothing, and let the app follow the session the browser has now.
+      if (isSessionChanged(cause)) throw cause;
       result.failed++;
       // Nothing of this device is mapped yet, so a reset library is simply listed again.
       if (cause instanceof ApiFailure && cause.code === 'RESYNC_REQUIRED') restart();
@@ -335,7 +353,8 @@ export class SyncEngine {
     await this.state.save(snapshot);
   }
 
-  async runOnce(): Promise<SyncResult> {
+  /** One pass. `retryRefused` also sends again what the server refused in an earlier one. */
+  async runOnce(retryRefused = false): Promise<SyncResult> {
     const result: SyncResult = {
       uploaded: 0,
       renamed: 0,
@@ -353,6 +372,7 @@ export class SyncEngine {
     // A different or recreated library would look like mass deletion; refuse instead.
     if (snapshot.libraryId !== this.libraryId) return { ...result, blocked: 'library-mismatch' };
 
+    if (retryRefused) forgetRefusals(snapshot);
     await this.plan(snapshot, await this.library.listItems());
     if (this.paused) return { ...result, paused: true };
     await this.saveState(snapshot);
@@ -367,8 +387,8 @@ export class SyncEngine {
       await this.planReseals(snapshot);
       await this.saveState(snapshot);
     } catch (cause) {
-      // Another account's session: stop without changing this account's state.
-      if (isAccountChanged(cause)) throw cause;
+      // Stop without changing this account's state, and let the app follow the session.
+      if (isSessionChanged(cause)) throw cause;
       result.failed++;
       if (cause instanceof ApiFailure && cause.code === 'RESYNC_REQUIRED') {
         snapshot.needsResync = true;
@@ -378,13 +398,16 @@ export class SyncEngine {
       return result;
     }
 
+    let full = false;
     for (const op of [...snapshot.ops]) {
       if (this.paused) return { ...result, paused: true };
       if (!snapshot.ops.includes(op)) continue;
+      // A server with a full disk takes no new files, but a delete can make room for them.
+      if (full && op.kind !== 'delete' && op.kind !== 'rename') continue;
       try {
         await this.send(op, snapshot, result);
       } catch (cause) {
-        if (isAccountChanged(cause)) {
+        if (isSessionChanged(cause)) {
           // Progress already made (an upload's ID and chunks) is kept for when it is back.
           await this.saveState(snapshot);
           throw cause;
@@ -396,7 +419,8 @@ export class SyncEngine {
           return { ...result, needsResync: true };
         }
         await this.saveState(snapshot);
-        if (isTransient(cause)) break;
+        if (cause instanceof ApiFailure && cause.status === 507) full = true;
+        else if (isTransient(cause)) break;
         continue;
       }
       await this.saveState(snapshot);
@@ -494,6 +518,9 @@ export class SyncEngine {
           this.dropOps(snapshot, mapping.globalId);
           mapping.state = 'deleted';
         }
+      } else if (mapping.state === 'failed' && mapping.syncedRevision === undefined) {
+        // Refused before, and now deleted here too: nothing of it is left to mention.
+        mapping.state = 'deleted';
       }
     }
   }
@@ -557,8 +584,16 @@ export class SyncEngine {
         ...snapshot.e2ee!,
       });
     const local = new Map((await this.library.listItems()).map((item) => [item.id, item]));
-    // Everything but uploads is planned afresh from the comparison, in the next pass.
-    if (restored) snapshot.ops = snapshot.ops.filter((op) => op.kind === 'upload');
+    if (restored) {
+      // Everything but uploads is planned afresh from the comparison, in the next pass. The
+      // server may know a part of an upload or nothing of it, so one it does not list starts
+      // over, sealed if the library is encrypted by now.
+      const listed = new Set(page.changes.map(({ item }) => item.globalId));
+      const uploads = snapshot.ops.filter((op) => op.kind === 'upload');
+      for (const op of uploads)
+        if (!listed.has(op.globalId)) Object.assign(op, this.fromTheStart(), { sealed: undefined });
+      snapshot.ops = uploads;
+    }
     for (const change of restored ? lastOfEach(page.changes) : page.changes) {
       let item = change.item;
       const mapping = snapshot.mappings.find((m) => m.globalId === item.globalId);
@@ -797,7 +832,7 @@ export class SyncEngine {
     } catch (cause) {
       if (!(cause instanceof ApiFailure)) throw cause;
       // Neither says anything about this item: the operation stays queued as it is.
-      if (cause.code === 'VAULT_RESET' || cause.code === 'ACCOUNT_CHANGED') throw cause;
+      if (cause.code === 'VAULT_RESET' || isSessionChanged(cause)) throw cause;
       if (cause.code === 'QUOTA_EXCEEDED' && op.kind === 'upload') {
         // Not the item's fault: keep it waiting until space is freed.
         result.quotaExceeded = true;
@@ -829,6 +864,7 @@ export class SyncEngine {
       }
       if (mapping && !isTransient(cause)) {
         mapping.state = cause.code === 'ITEM_DELETED' ? 'deleted' : 'failed';
+        if (mapping.state === 'failed') result.refused = (result.refused ?? 0) + 1;
         this.removeOp(snapshot, op);
       }
       throw cause;
@@ -1079,27 +1115,27 @@ export class SyncEngine {
       const key = `${item.contentSha256}|${item.index.searchMetadataDigest}|${item.index.indexVersion}`;
       if ((await this.remoteIndex.get(item.globalId))?.key === key) continue;
       try {
-        const bundle = await this.api.index(item.globalId);
-        const valid = validateIndexBundle(
-          bundle,
-          {
-            globalId: item.globalId,
-            contentSha256: item.contentSha256,
-            searchMetadataDigest: item.index.searchMetadataDigest,
-          },
-          [this.indexVersion],
-        );
-        if (!valid.ok) {
-          wanted.delete(item.globalId);
-          continue;
-        }
+        // After a restore an index may be gone, or belong to a later title. It is then kept as
+        // empty, so it is not downloaded again until the item changes.
+        const bundle = await this.api.index(item.globalId).catch(nothingIfGone);
+        const usableBundle =
+          bundle &&
+          validateIndexBundle(
+            bundle,
+            {
+              globalId: item.globalId,
+              contentSha256: item.contentSha256,
+              searchMetadataDigest: item.index.searchMetadataDigest,
+            },
+            [this.indexVersion],
+          ).ok;
         await this.remoteIndex.put(item.globalId, {
           key,
           kind: item.kind!,
-          segments: bundle.segments,
+          segments: usableBundle ? bundle.segments : [],
         });
       } catch (cause) {
-        if (isAccountChanged(cause)) throw cause;
+        if (isSessionChanged(cause)) throw cause;
         result.failed++;
       }
     }
@@ -1146,7 +1182,8 @@ export class SyncEngine {
   /**
    * Sends `payload` through an upload: begins it once, sends the chunks the server has not
    * acknowledged, and completes it. Returns undefined when sync was paused on the way. When the
-   * server expired the unfinished upload, it begins once more under new operation IDs.
+   * server expired the unfinished upload, it begins once more under new operation IDs, but never
+   * readable in a library that is encrypted by now: it then returns undefined too.
    */
   private async transfer(
     op: {
@@ -1155,6 +1192,7 @@ export class SyncEngine {
       uploadId?: string;
       chunkBytes?: number;
       sentChunks?: number;
+      sealed?: { wrappedKey: string; sealedMeta: string };
     },
     snapshot: SyncSnapshot,
     payload: Uint8Array,
@@ -1183,16 +1221,23 @@ export class SyncEngine {
       } catch (cause) {
         if (attempt > 0 || !(cause instanceof ApiFailure) || cause.code !== 'NOT_FOUND')
           throw cause;
-        Object.assign(op, {
-          uploadId: undefined,
-          chunkBytes: undefined,
-          sentChunks: 0,
-          opId: this.newId(),
-          completeOpId: this.newId(),
-        });
+        Object.assign(op, this.fromTheStart());
         await this.saveState(snapshot);
+        // Begun before encryption was turned on: the next pass sends it sealed.
+        if (snapshot.e2ee && !op.sealed) return undefined;
       }
     }
+  }
+
+  /** What makes an upload begin again, under new operation IDs. */
+  private fromTheStart() {
+    return {
+      uploadId: undefined,
+      chunkBytes: undefined,
+      sentChunks: 0,
+      opId: this.newId(),
+      completeOpId: this.newId(),
+    };
   }
 
   /**
@@ -1312,7 +1357,7 @@ export class SyncEngine {
       this.removeOp(snapshot, op);
     } catch (cause) {
       if (!(cause instanceof ApiFailure)) throw cause;
-      if (cause.code === 'VAULT_RESET' || cause.code === 'ACCOUNT_CHANGED' || isTransient(cause))
+      if (cause.code === 'VAULT_RESET' || isSessionChanged(cause) || isTransient(cause))
         throw cause;
       this.removeOp(snapshot, op);
       if (cause.code === 'QUOTA_EXCEEDED') {
@@ -1320,16 +1365,19 @@ export class SyncEngine {
         return;
       }
       // Changed or deleted meanwhile: the next pull shows what it is now, and it is planned again.
-      if (['REVISION_CONFLICT', 'ITEM_DELETED', 'NOT_FOUND'].includes(cause.code)) return;
+      if (cause.code === 'REVISION_CONFLICT' || cause.code === 'ITEM_DELETED') return;
       (snapshot.resealSkipped ??= {})[op.globalId] = op.expectedRevision;
-      result.failed++;
+      // Its original is gone from the server, as after a restore: only a device that has it can
+      // seal it, so asking again does not help.
+      if (cause.code !== 'NOT_FOUND') result.failed++;
     }
   }
 
   /**
    * Keeps the opened index of an encrypted item from another device. Only a bundle sealed for
-   * the item's current metadata is used; one that does not open or does not match it is kept
-   * as empty, so it is not downloaded again until the item changes. Returns whether it is kept.
+   * the item's current metadata is used; one that is gone, does not open or does not match it is
+   * kept as empty, so it is not downloaded again until the item changes. Returns whether it is
+   * kept.
    */
   private async syncSealedIndex(snapshot: SyncSnapshot, item: ChangeItem, result: SyncResult) {
     const sealed = item.sealed!;
@@ -1346,19 +1394,22 @@ export class SyncEngine {
     let usable: RemoteIndexEntry['segments'] = [];
     try {
       const itemKey = await unwrapItemKey(keys, sealed.wrappedKey);
-      const bundle = await openIndexBundle(itemKey, await this.api.sealedIndex(item.globalId), ctx);
-      const valid = validateIndexBundle(
-        bundle,
-        {
-          globalId: item.globalId,
-          contentSha256: item.contentSha256!,
-          searchMetadataDigest: await searchMetadataDigest({ title: item.title ?? '' }),
-        },
-        [this.indexVersion],
-      );
-      if (valid.ok) usable = bundle.segments;
+      const sealedBundle = await this.api.sealedIndex(item.globalId).catch(nothingIfGone);
+      if (sealedBundle) {
+        const bundle = await openIndexBundle(itemKey, sealedBundle, ctx);
+        const valid = validateIndexBundle(
+          bundle,
+          {
+            globalId: item.globalId,
+            contentSha256: item.contentSha256!,
+            searchMetadataDigest: await searchMetadataDigest({ title: item.title ?? '' }),
+          },
+          [this.indexVersion],
+        );
+        if (valid.ok) usable = bundle.segments;
+      }
     } catch (cause) {
-      if (isAccountChanged(cause)) throw cause;
+      if (isSessionChanged(cause)) throw cause;
       result.failed++;
       // A network failure is tried again next pass; a bundle that does not open is kept empty.
       if (!(cause instanceof E2eeError)) return false;
@@ -1449,7 +1500,9 @@ export class SyncEngine {
       await this.api.setVaultE2ee({ opId: this.newId(), epoch: at, ...settings });
     } catch (cause) {
       // Refused: the library has other settings (or none can be set), so this secret is unused.
-      if (cause instanceof ApiFailure && !isTransient(cause)) await this.vaultSecret!.delete();
+      // Otherwise it stays: the student has written its recovery code down and tries again.
+      if (cause instanceof ApiFailure && !isTransient(cause) && !isSessionChanged(cause))
+        await this.vaultSecret!.delete();
       throw cause;
     }
     const latest = await this.state.load();
