@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnyRecallServices } from '../../src/app/services';
 import { createApiClient, type ApiClient } from '../client/api';
 import { AutoSyncController, syncSummary } from '../client/autosync';
+import { IndexedDbSyncStateStore } from '../client/idb';
 import { MemoryLocalLibrary, MemorySyncStateStore, MemoryVaultSecretStore } from '../client/memory';
 import { SyncEngine } from '../client/sync';
 import { devSigner, origin, startPilotServer } from './helpers';
@@ -210,6 +211,116 @@ describe('the app', () => {
     await app.syncNow();
     expect(app.getView()).toMatchObject({ status: 'signed-out', email: undefined });
     expect(app.getView().error).toBeUndefined();
+  });
+
+  it.each([
+    ['signs out', (app: AutoSyncController) => app.signOut(), 'local-only'],
+    ['chooses Local only', (app: AutoSyncController) => app.useLocalOnly(), 'local-only'],
+    ['is signed out in another tab', () => signOut(tab()), 'signed-out'],
+  ])('syncs again after the student %s during a sync', async (_, leave, status) => {
+    const { app, save } = await openApp();
+    const { email } = app.getView();
+    save('Lab 1');
+    save('Lab 2');
+    duringSync(() => leave(app));
+    // The second is "Sync now", pressed while the first is running.
+    await Promise.all([app.syncNow(), app.syncNow(true)]);
+    expect(app.getView()).toMatchObject({ status, syncing: false, error: undefined });
+    await app.activate();
+    if (app.getView().status !== 'signed-in') await app.signInDev(email!);
+    await app.syncNow();
+    expect(app.getView()).toMatchObject({ syncedCount: 2, error: undefined });
+  });
+
+  /** Runs `act` when the app reads its saved state for the `nth` time; false if it does not. */
+  function onRead(nth: number, act: () => Promise<unknown>) {
+    const { load } = IndexedDbSyncStateStore.prototype;
+    let reads = 0;
+    const spy = vi.spyOn(IndexedDbSyncStateStore.prototype, 'load');
+    spy.mockImplementation(async function (this: IndexedDbSyncStateStore) {
+      const snapshot = await load.call(this);
+      if (++reads === nth) await act();
+      return snapshot;
+    });
+    return () => {
+      spy.mockRestore();
+      return reads >= nth;
+    };
+  }
+
+  it('shows nothing of the account at whatever moment of a sync the student signs out', async () => {
+    let moments = 0;
+    for (;;) {
+      const { app, save } = await openApp();
+      const { email } = app.getView();
+      save('Lab 1');
+      const reached = onRead(moments + 1, () => app.signOut());
+      await app.syncNow();
+      if (!reached()) break;
+      moments++;
+      expect(app.getView()).toMatchObject({
+        ...{ status: 'local-only', syncing: false, error: undefined },
+        ...{ included: false, syncedCount: 0, cloudOnly: [] },
+      });
+      await app.activate();
+      await app.signInDev(email!);
+      await app.syncNow();
+      expect(app.getView()).toMatchObject({ included: true, syncedCount: 1, error: undefined });
+    }
+    // Among them the last two, which redraw the screen.
+    expect(moments).toBeGreaterThan(2);
+  });
+
+  it('stays signed out here when another tab signs in as someone else during that sync', async () => {
+    let moments = 0;
+    for (;;) {
+      const { app, save } = await openApp();
+      save('Lab 1');
+      save('Lab 2');
+      duringSync(() => tab().signIn(devSigner('student.b@iitgn.ac.in')));
+      const reached = onRead(moments + 1, () => app.signOut());
+      await app.syncNow();
+      if (!reached()) break;
+      moments++;
+      expect(app.getView()).toMatchObject({ status: 'local-only', error: undefined });
+    }
+    expect(moments).toBeGreaterThan(2);
+  });
+
+  it('keeps saying that a sign-out did not reach the server when a sync ends after it', async () => {
+    const { app } = await openApp();
+    // The other tabs' lock is given back only after this tab's work, which leaves time to sign out.
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: async (_name: string, _options: unknown, work: (lock: object) => unknown) => {
+          const result = await work({});
+          before = () => Promise.reject(new TypeError('Failed to fetch'));
+          await app.signOut();
+          return result;
+        },
+      },
+    });
+    cleanups.push(() => vi.unstubAllGlobals());
+    await app.syncNow();
+    expect(app.getView()).toMatchObject({ status: 'local-only', signOutPending: true });
+    expect(app.getView().error).toMatch(/may still be signed in/);
+  });
+
+  it('goes on syncing after the browser could not read its database once', async () => {
+    let moments = 0;
+    for (;;) {
+      const { app, save } = await openApp();
+      save('Lab 1');
+      const reached = onRead(moments + 1, () => Promise.reject(new Error('Connection lost.')));
+      await app.syncNow();
+      if (!reached()) break;
+      moments++;
+      expect(app.getView()).toMatchObject({ status: 'signed-in', syncing: false });
+      expect(app.getView().error).toBeDefined();
+      await app.syncNow();
+      expect(app.getView()).toMatchObject({ syncedCount: 1, error: undefined });
+    }
+    expect(moments).toBeGreaterThan(2);
   });
 
   it('names an item the server refused until it is accepted or deleted', async () => {

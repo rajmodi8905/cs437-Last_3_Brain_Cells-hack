@@ -74,7 +74,7 @@ The wire format, states and limits referred to below are defined in [protocol.md
 
 **Statement:** Users sign in with a Google account through Google sign-in run by the pilot server (no Firebase); only verified `@iitgn.ac.in` Workspace accounts get a session, each sign-in attempt is usable once, and sign-out ends cloud access on that device. INSIIT handoff is future scope and is not claimed.
 
-**Test:** Sign in with a test IITGN account and receive a session; a non-IITGN or personal Google account is refused; a replayed, expired, wrong-state or wrong-nonce return opens no session; after sign-out sync requests fail as unauthenticated.
+**Test:** Sign in with a test IITGN account and receive a session; a non-IITGN or personal Google account is refused; a replayed, expired, wrong-state or wrong-nonce return opens no session; after sign-out sync requests fail as unauthenticated. `pilot/tests/session-changes.test.ts` signs out at every moment of a sync, and asserts that nothing of the account stays on the screen and that syncing works again after the next sign-in.
 
 ### P13 — Durability, restart and backup
 

@@ -16,7 +16,6 @@ import { applyEntry, type BotChannel, type SignInResult } from './entry';
 import { IndexedDbSyncStateStore } from './idb';
 import { repositoryLibrary } from './library';
 import { SyncEngine, type PairingProgress, type SyncResult } from './sync';
-import type { SyncSnapshot } from './types';
 
 export interface AutoSyncView {
   /** `offline`: the service cannot be reached; the last account's kept items are shown. */
@@ -329,10 +328,8 @@ export class AutoSyncController {
       return;
     }
     await this.connect(last.account);
-    if (!this.state) return;
-    const snapshot = await this.state.load();
     this.set({ status: 'offline', email: last.email });
-    await this.refresh(snapshot);
+    await this.refresh();
   }
 
   /** Leave setup without contacting sign-in or polling again on the next reload. */
@@ -377,15 +374,14 @@ export class AutoSyncController {
     });
     // The latest choice counts: once this session ends, an earlier refusal hides no offer.
     await this.services.preferences.set(OFFER_DECLINED_KEY, false);
-    const snapshot = await this.state!.load();
     this.set({
       status: 'signed-in',
       email: session.email,
       error: undefined,
       signInOffer: false,
     });
-    await this.refresh(snapshot);
-    if (snapshot.included) this.startLoop();
+    await this.refresh();
+    if (this.view.included) this.startLoop();
     else if (session.kind === 'whatsapp') {
       // The read-only pass runs now and then on the usual schedule, so items sent to the bot
       // meanwhile appear without a reload.
@@ -477,19 +473,19 @@ export class AutoSyncController {
   syncNow(retryRefused = false): Promise<SyncResult | undefined> {
     if (this.running)
       return retryRefused ? this.running.then(() => this.syncNow(true)) : this.running;
+    const { engine, session } = this;
+    if (!engine) return Promise.resolve(undefined);
     let changed = false;
     this.running = (async () => {
-      if (!this.engine || !this.state) return undefined;
       this.set({ syncing: true });
       try {
-        const session = this.session;
         const result = await this.withSyncLock(() =>
           // A WhatsApp vault lists its items before (and without) including this device.
           session?.kind === 'whatsapp' && !this.view.included
-            ? this.engine!.browse(session.vault.epoch)
-            : this.engine!.runOnce(retryRefused),
+            ? engine.browse(session.vault.epoch)
+            : engine.runOnce(retryRefused),
         );
-        if (!result) return undefined;
+        if (!result || this.engine !== engine) return undefined;
         this.set({
           blocked: result.blocked === 'library-mismatch',
           error: result.quotaExceeded
@@ -500,18 +496,19 @@ export class AutoSyncController {
         });
         return result;
       } catch (cause) {
+        // Once the student has signed out here, a refusal or a closed database is no news.
+        if (this.engine !== engine) return undefined;
         if (isSessionChanged(cause)) changed = true;
         else this.set({ error: messageFor(cause) });
         return undefined;
       } finally {
-        await this.refresh(await this.state.load());
+        await this.refresh().catch((cause: unknown) => this.set({ error: messageFor(cause) }));
         this.set({ syncing: false });
         this.running = undefined;
-        if (changed) {
-          const { engine } = this;
+        if (changed && this.engine === engine) {
           await this.followSession();
           // Still the same student, signed in again in another tab: the next pass sends the rest.
-          if (engine && this.engine === engine) this.set({ error: RETRYING_MESSAGE });
+          if (this.engine === engine) this.set({ error: RETRYING_MESSAGE });
         }
       }
     })();
@@ -591,24 +588,24 @@ export class AutoSyncController {
   async setPaused(paused: boolean) {
     await this.engine?.setPaused(paused);
     if (!paused) await this.syncNow();
-    else if (this.state) await this.refresh(await this.state.load());
+    else await this.refresh();
   }
 
   async keepOffline(globalId: string) {
     const engine = this.engine;
     if (engine) await this.onAccount(() => engine.keepOffline(globalId));
-    if (this.state) await this.refresh(await this.state.load());
+    await this.refresh();
   }
 
   async removeDownload(globalId: string) {
     await this.engine?.removeDownload(globalId);
-    if (this.state) await this.refresh(await this.state.load());
+    await this.refresh();
   }
 
   async deleteCloudItem(globalId: string) {
     const engine = this.engine;
     if (engine) await this.onAccount(() => engine.deleteCloudItem(globalId));
-    if (this.state) await this.refresh(await this.state.load());
+    await this.refresh();
   }
 
   // End-to-end encryption (docs/pilot/e2ee-design.md). Each acts on this account's engine; a
@@ -682,7 +679,7 @@ export class AutoSyncController {
     const { vault } = await this.onAccount(() => engine.removeCloudLibrary());
     this.session = { ...this.session, vault };
     this.stopLoop();
-    if (this.state) await this.refresh(await this.state.load());
+    await this.refresh();
   }
 
   /** After the cloud library was removed elsewhere: forget old cloud state, opted out. */
@@ -697,7 +694,7 @@ export class AutoSyncController {
     this.session = session;
     await this.engine.startAgain(session.vault.epoch);
     this.stopLoop();
-    if (this.state) await this.refresh(await this.state.load());
+    await this.refresh();
   }
 
   /** `removeLocalCopies` also deletes this account's sync state and offline copies here. */
@@ -780,29 +777,39 @@ export class AutoSyncController {
     this.session = undefined;
   }
 
-  private async refresh(snapshot: SyncSnapshot) {
-    const offlineIds = (await this.engine?.offlineIds()) ?? [];
-    let encryption = (await this.engine?.encryption()) ?? { on: false, unlocked: false };
-    // Before this device's first pass, the session says whether the library is encrypted.
-    if (!encryption.on && this.session?.e2ee) encryption = { on: true, unlocked: false };
-    const live = snapshot.mappings.filter((m) => m.state !== 'deleted');
-    const mapped = new Set(live.map((m) => m.globalId));
-    this.set({
-      included: snapshot.included,
-      paused: !!snapshot.paused,
-      needsResync: !!snapshot.needsResync,
-      offlineIds,
-      encryption,
-      botItems: snapshot.botItems ?? [],
-      syncedCount: live.filter((m) => m.state === 'synced').length,
-      cloudOnly: Object.values(snapshot.catalogue)
-        .filter((item) => !mapped.has(item.globalId))
-        .sort((a, b) => (a.title ?? '').localeCompare(b.title ?? '')),
-      conflicts: live
-        .filter((m) => m.state === 'conflict')
-        .map((m) => ({ title: m.syncedTitle, remoteTitle: m.remoteTitle ?? '' })),
-      refused: live.filter((m) => m.state === 'failed').map((m) => m.syncedTitle),
-    });
+  /** Shows this account's state as it is now, or nothing if the student signs out meanwhile. */
+  private async refresh() {
+    const { engine, state } = this;
+    if (!engine || !state) return;
+    try {
+      const snapshot = await state.load();
+      const offlineIds = await engine.offlineIds();
+      let encryption = await engine.encryption();
+      if (this.engine !== engine) return;
+      // Before this device's first pass, the session says whether the library is encrypted.
+      if (!encryption.on && this.session?.e2ee) encryption = { on: true, unlocked: false };
+      const live = snapshot.mappings.filter((m) => m.state !== 'deleted');
+      const mapped = new Set(live.map((m) => m.globalId));
+      this.set({
+        included: snapshot.included,
+        paused: !!snapshot.paused,
+        needsResync: !!snapshot.needsResync,
+        offlineIds,
+        encryption,
+        botItems: snapshot.botItems ?? [],
+        syncedCount: live.filter((m) => m.state === 'synced').length,
+        cloudOnly: Object.values(snapshot.catalogue)
+          .filter((item) => !mapped.has(item.globalId))
+          .sort((a, b) => (a.title ?? '').localeCompare(b.title ?? '')),
+        conflicts: live
+          .filter((m) => m.state === 'conflict')
+          .map((m) => ({ title: m.syncedTitle, remoteTitle: m.remoteTitle ?? '' })),
+        refused: live.filter((m) => m.state === 'failed').map((m) => m.syncedTitle),
+      });
+    } catch (cause) {
+      // Signing out closes the database, also while it is read here.
+      if (this.engine === engine) throw cause;
+    }
   }
 }
 
