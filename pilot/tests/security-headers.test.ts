@@ -98,9 +98,11 @@ describe('Security headers from the server itself', () => {
     expect(response.headers.get('x-frame-options')).toBe('DENY');
   });
 
-  it('ask browsers to insist on HTTPS only where the site has it', async () => {
+  it('on a local address, do not insist on HTTPS and allow local model files, nothing else', async () => {
     const response = await (await serve('http://127.0.0.1:4600'))('/');
     expect(response.headers.get('strict-transport-security')).toBeNull();
-    expect(response.headers.get('content-security-policy')).toContain("default-src 'self'");
+    const policy = response.headers.get('content-security-policy')!;
+    expect(policy).toContain(' http://127.0.0.1:*');
+    expect(policy.replace(' http://127.0.0.1:*', '')).toBe(proxied.get('content-security-policy'));
   });
 });

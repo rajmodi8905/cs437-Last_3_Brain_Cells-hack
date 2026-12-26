@@ -12,6 +12,10 @@ const disk = vi.hoisted(() => ({
   /** Fails a write after this many bytes, with this error code. */
   failWrite: undefined as { after: number; code: string } | undefined,
   beforeRename: undefined as ((to: string) => Promise<void>) | undefined,
+  /** Runs once, right after a file got its name. */
+  afterRename: undefined as (() => Promise<void>) | undefined,
+  /** Runs once, right after a folder could not be removed because it is not empty. */
+  folderStays: undefined as (() => Promise<void>) | undefined,
   /** What reached the disk, in order: `sync <path>` and `rename <path>`. */
   log: [] as string[],
 }));
@@ -37,8 +41,19 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     await disk.beforeRename?.(String(to));
     await fs.rename(from, to);
     disk.log.push(`rename ${String(to)}`);
+    await once('afterRename');
   };
-  return { ...fs, open, rename };
+  const once = async (moment: 'afterRename' | 'folderStays') => {
+    const meanwhile = disk[moment];
+    disk[moment] = undefined;
+    await meanwhile?.();
+  };
+  const rmdir: typeof fs.rmdir = (path) =>
+    fs.rmdir(path).catch(async (cause: unknown) => {
+      await once('folderStays');
+      throw cause;
+    });
+  return { ...fs, open, rename, rmdir };
 });
 
 let root: string;
@@ -51,6 +66,8 @@ beforeEach(async () => {
 afterEach(async () => {
   disk.failWrite = undefined;
   disk.beforeRename = undefined;
+  disk.afterRename = undefined;
+  disk.folderStays = undefined;
   await rm(root, { recursive: true, force: true });
 });
 const text = (value: string) => new TextEncoder().encode(value);
@@ -97,6 +114,28 @@ describe('A folder that disappears while a file is saved into it', () => {
     disk.beforeRename = (to) => rmdir(dirname(to));
     await expect(objects.put('u/1/new', text('lost'))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await unfinished()).toEqual([]);
+  });
+});
+
+describe('Two requests in one folder at the same moment', () => {
+  it('lets a delete succeed when the next one removes the emptied folder', async () => {
+    await objects.put('u/1/a', text('one'));
+    await objects.put('u/1/b', text('two'));
+    let second: Promise<void> | undefined;
+    disk.folderStays = () => (second = objects.delete('u/1/b'));
+    await objects.delete('u/1/a');
+    expect(second).toBeDefined();
+    await second;
+    expect(await objects.isEmpty()).toBe(true);
+  });
+
+  it('lets a save succeed when the file is deleted right after', async () => {
+    let deleted: Promise<void> | undefined;
+    disk.afterRename = () => (deleted = objects.delete('u/1/new'));
+    await objects.put('u/1/new', text('short-lived'));
+    expect(deleted).toBeDefined();
+    await deleted;
+    expect(await objects.isEmpty()).toBe(true);
   });
 });
 

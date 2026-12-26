@@ -268,6 +268,11 @@ export class PostgresPilotStore implements PilotStore {
       max: options.max ?? 10,
       options: `-c search_path=${schema}`,
     });
+    // PostgreSQL drops connections, for example when it restarts, and the next query opens another.
+    // Left unheard, that would stop this server. The pool reports only idle connections; one in
+    // use says so itself, and its next query then fails.
+    pool.on('error', (cause) => console.error('A database connection was lost:', cause.message));
+    pool.on('connect', (client) => client.on('error', () => undefined));
     const store = new PostgresPilotStore(pool, schema);
     try {
       await store.migrate();

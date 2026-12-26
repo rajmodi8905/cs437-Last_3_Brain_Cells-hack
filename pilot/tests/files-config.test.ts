@@ -205,6 +205,20 @@ describe('Opening the folders', () => {
     await expect(start(true)).rejects.toThrow(/restore a database backup before the first start/);
   });
 
+  it('refuses folders that were swapped, also for the backup command', async () => {
+    await start(true);
+    const { files, backup } = storage as Extract<DurableStorage, { files: unknown }>;
+    storage = {
+      ...storage,
+      files: { ...files, dir: backup.dir },
+      backup: { ...backup, dir: files.dir },
+    } as DurableStorage;
+    const swapped = /PILOT_FILES_DIR .* is the folder of PILOT_BACKUP_DIR.*swapped/;
+    await expect(start(false)).rejects.toThrow(swapped);
+    await expect(openOriginals(storage)).rejects.toThrow(swapped);
+    await expect(openBackups(storage)).rejects.toThrow(/PILOT_BACKUP_DIR .* PILOT_FILES_DIR/);
+  });
+
   it('gives the backup command only folders that are already in use', async () => {
     await expect(openBackups(storage)).rejects.toThrow(/PILOT_BACKUP_DIR/);
     await expect(openOriginals(storage)).rejects.toThrow(/PILOT_FILES_DIR/);

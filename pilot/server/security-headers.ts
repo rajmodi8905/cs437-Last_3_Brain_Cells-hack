@@ -3,7 +3,7 @@
 // explains each one; pilot/tests/security-headers.test.ts keeps the two the same.
 import type { RequestListener } from 'node:http';
 
-const HEADERS: Record<string, string> = {
+const HEADERS = {
   'content-security-policy':
     "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; connect-src 'self' https:; img-src 'self' blob: data:; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
   'cross-origin-opener-policy': 'same-origin',
@@ -17,7 +17,15 @@ const HEADERS: Record<string, string> = {
 export function withSecurityHeaders(origin: string, handler: RequestListener): RequestListener {
   const headers = Object.entries({
     ...HEADERS,
-    ...(origin.startsWith('https://') ? { 'strict-transport-security': 'max-age=31536000' } : {}),
+    ...(origin.startsWith('https://')
+      ? { 'strict-transport-security': 'max-age=31536000' }
+      : {
+          // On a developer's own computer the models may come from a local copy, as in the tests.
+          'content-security-policy': HEADERS['content-security-policy'].replace(
+            "connect-src 'self'",
+            "connect-src 'self' http://127.0.0.1:*",
+          ),
+        }),
   });
   return (req, res) => {
     for (const [name, value] of headers) res.setHeader(name, value);

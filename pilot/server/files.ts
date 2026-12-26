@@ -10,6 +10,7 @@ import {
   mkdir,
   open,
   readdir,
+  readFile,
   realpath,
   rename,
   rm,
@@ -23,9 +24,10 @@ import { StorageFullError, type ObjectStore } from './store';
 
 /** Proves that this is the storage folder and not, say, the empty mount point of a lost disk. */
 export const MARKER = '.anyrecall-store';
-const MARKER_TEXT =
-  'AnyRecall keeps files in this folder. This file tells the server that the right disk is\n' +
-  'mounted. Do not delete it, and copy it along when you copy the folder.\n';
+/** Names the setting: in a container, two settings can lead to one folder without a sign of it. */
+const markerText = (setting: string) =>
+  `AnyRecall keeps files in this folder (${setting}). This file tells the server that the right\n` +
+  'disk is mounted. Do not delete it, and copy it along when you copy the folder.\n';
 /** Unfinished writes. In the same folder as the rest, so that renaming out of it is atomic. */
 const TEMP = '.tmp';
 /** Another process (the backup command) may be writing, so only clearly dead files are swept. */
@@ -81,6 +83,15 @@ async function syncFolder(path: string) {
   }
 }
 
+/**
+ * The same, for a folder that another request may have emptied and removed since. That request
+ * makes the removal durable, and with it all that happened in the folder.
+ */
+const syncFolderIfLeft = (path: string) =>
+  syncFolder(path).catch((cause: unknown) => {
+    if (!isMissing(cause)) throw cause;
+  });
+
 export interface FileStoreOptions {
   /** An existing folder. It is never created here: a missing one means a missing disk. */
   dir: string;
@@ -118,7 +129,14 @@ export class FileObjectStore implements ObjectStore {
     }
     const store = new FileObjectStore(root, minFreeBytes);
     try {
-      if (!(await store.isMarked())) {
+      const marker = await store.readMarker();
+      const owner = marker && /\((PILOT_\w+)\)/.exec(marker)?.[1];
+      if (owner && owner !== setting)
+        throw new Error(
+          `${setting} (${dir}) is the folder of ${owner}. Are the two swapped, or do both lead ` +
+            'to the same place?',
+        );
+      if (marker === undefined) {
         if (!create)
           throw new Error(
             `${setting} (${dir}) has no ${MARKER} file, but it should already be in use. ` +
@@ -129,7 +147,7 @@ export class FileObjectStore implements ObjectStore {
           throw new Error(
             `${setting} (${dir}) holds other files. A new installation needs an empty folder.`,
           );
-        await store.mark();
+        await store.mark(setting);
       }
       await mkdir(join(root, TEMP), { recursive: true, mode: 0o700 });
       await store.sweepTemp();
@@ -185,7 +203,7 @@ export class FileObjectStore implements ObjectStore {
         if (!isMissing(cause)) break;
       }
     }
-    await syncFolder(folder);
+    await syncFolderIfLeft(folder);
   }
 
   async compose(target: string, parts: string[]) {
@@ -295,7 +313,7 @@ export class FileObjectStore implements ObjectStore {
         if (!isMissing(cause) || tries === 5) throw cause;
       }
     }
-    await syncFolder(folder);
+    await syncFolderIfLeft(folder);
   }
 
   /** Leaves room for PostgreSQL and whatever else shares the disk. */
@@ -305,19 +323,21 @@ export class FileObjectStore implements ObjectStore {
     if (bavail * bsize < this.minFreeBytes) throw new StorageFullError();
   }
 
-  private async isMarked() {
+  /** The marker's text, which is empty when an operator made it; undefined without a marker. */
+  private async readMarker() {
+    const path = join(this.root, MARKER);
     try {
-      return (await lstat(join(this.root, MARKER))).isFile();
+      return (await lstat(path)).isFile() ? await readFile(path, 'utf8') : undefined;
     } catch (cause) {
-      if (isMissing(cause)) return false;
+      if (isMissing(cause)) return undefined;
       throw cause;
     }
   }
 
-  private async mark() {
+  private async mark(setting: string) {
     const file = await open(join(this.root, MARKER), 'w', 0o600);
     try {
-      await file.writeFile(MARKER_TEXT);
+      await file.writeFile(markerText(setting));
       await file.sync();
     } finally {
       await file.close();

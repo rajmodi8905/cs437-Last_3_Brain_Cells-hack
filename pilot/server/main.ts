@@ -7,7 +7,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { cleanUpPilot, createPilotHandler } from './app';
 import { loadConfig } from './config';
-import { backupDatabase, pruneBackups } from './backup';
+import { backUpWhenDue } from './backup';
 import { MemoryObjectStore, MemoryPilotStore } from './memory';
 import { openObjectStores } from './open-stores';
 import { PostgresPilotStore } from './postgres';
@@ -236,20 +236,21 @@ const cleanUp = async () => {
 void cleanUp();
 setInterval(cleanUp, 10 * 60_000).unref();
 
-// Database backups: one at start-up, then on the configured schedule, keeping the newest few.
+// Database backups on the configured schedule, keeping the newest few.
 if (storage.kind === 'durable' && stores && store instanceof PostgresPilotStore) {
   const target = stores.backups;
+  const { everyHours, keep } = storage.backup;
+  const everyMs = everyHours * 3600_000;
   const backUp = async () => {
     try {
-      const { key } = await backupDatabase({ store, target });
-      const removed = await pruneBackups(target, storage.backup.keep);
-      console.log(`Backup ${key} stored; ${removed.length} older removed.`);
+      const made = await backUpWhenDue({ store, target, everyMs, keep });
+      if (made) console.log(`Backup ${made.key} stored; ${made.removed.length} older removed.`);
     } catch (cause) {
       console.error('Pilot backup failed', cause);
     }
   };
   void backUp();
-  setInterval(backUp, storage.backup.everyHours * 3600_000).unref();
+  setInterval(backUp, Math.min(everyMs, 10 * 60_000)).unref();
 }
 
 // The chat bots: the engine host (headless Chromium with the app's engine) is started once for
