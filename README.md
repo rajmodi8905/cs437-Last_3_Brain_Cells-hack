@@ -17,7 +17,7 @@ https://github.com/user-attachments/assets/69bf0032-89fb-40a4-a01a-e86cb54648ef
 
 Built by **Raj Modi, Chaitanya and Nakshatra**. A student project, not an official IIT Gandhinagar service.
 
-**Status, 26 December 2026:** there is no public copy at the moment. The pilot on Azure ran from 6 November to 6 December 2026 and has ended. AnyRecall can now run on one campus server without a cloud account, and opens from INSIIT with a note filled in; both are built and tested, and waiting for a server. See [Host it on a campus server](docs/pilot/campus-hosting.md).
+**Status, 26 December 2026:** there is no public copy at the moment. The pilot on Azure ran from 6 November to 6 December 2026 and has ended. AnyRecall can now run on one campus server without a cloud account; that is built and tested, and waits for a server. It can also open from INSIIT with a note filled in; that waits for INSIIT's team to review the patch, and has not run on a phone yet. See [Host it on a campus server](docs/pilot/campus-hosting.md).
 
 ## Three ways to use it
 
@@ -48,7 +48,7 @@ Convert HEIC, HEVC and MOV before import. Failed processing keeps the saved orig
 
 ### Save from INSIIT and other apps
 
-An announcement or event in another app can be saved without copying it. A link such as `https://recall.example.org/#/add?title=…&text=…` opens AnyRecall with the note already filled in, and nothing is stored until the student presses **Save locally**. The text stays in the part of the address after the `#`, which no server receives.
+An announcement or event in another app can be saved without copying it. A link such as `https://recall.example.org/#/add?title=…&text=…` opens AnyRecall with the note already filled in, and nothing is stored until the student presses **Save locally**. The text stays in the part of the address after the `#`, which browsers do not send to the site.
 
 - [The link format](docs/integration/save-link.md), for any campus app.
 - [AnyRecall in the INSIIT app](docs/integration/insiit/README.md): a patch that adds an AnyRecall tile to INSIIT's home screen and "Save to AnyRecall" to announcements and events. INSIIT's team has not reviewed it yet.
@@ -205,7 +205,7 @@ The results are from a native run on 12 November 2026 on an Apple Silicon Mac wi
 
 Local only is the default. Each browser and device keeps its own IndexedDB library and cached models. After setup, extraction, embeddings and search stay on the device. Webpage capture, external links, sign-in and opted-in sync use the network.
 
-Auto-sync stores included originals, their details and search indexes on the server you use. Whoever runs that server can access them unless you turn on end-to-end encryption in Settings. The Telegram and WhatsApp bots stored and indexed on the Azure server, and chats with them were not end-to-end encrypted. Browser clearing, storage eviction or device failure can remove local data. Export important originals through Settings; ZIP backups are unencrypted and omit models and embeddings.
+Auto-sync stores included originals, their details and search indexes on the server you use. Whoever runs that server can access them unless you turn on end-to-end encryption in Settings. The Telegram bot stored and indexed on the Azure server, and chats with it were not end-to-end encrypted. Browser clearing, storage eviction or device failure can remove local data. Export important originals through Settings; ZIP backups are unencrypted and omit models and embeddings.
 
 The Azure pilot ended on 6 December 2026 at 17:47 IST (12:17 UTC), and what it stored is deleted after the recovery period its policy named. Read the [Privacy Policy](docs/pilot/privacy-policy.md), [Terms](docs/pilot/terms-and-conditions.md), the [Telegram](docs/pilot/telegram-privacy.md) and [WhatsApp](docs/pilot/whatsapp-privacy.md) privacy pages and the [third-party notices](THIRD_PARTY_NOTICES.md).
 

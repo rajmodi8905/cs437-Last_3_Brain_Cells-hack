@@ -12,7 +12,7 @@ Local only is the default. No account is needed to save, process, search or open
 
 ## Links from INSIIT and other apps
 
-INSIIT and other apps can open AnyRecall with a note already filled in. The text of the note is in the part of the address after the #, which browsers do not send to any server. AnyRecall takes it out of the address as soon as it has read it, and stores the note only when you press Save locally. Your browser may keep the first address in its history.
+INSIIT and other apps can open AnyRecall with a note already filled in. The text of the note is in the part of the address after the #, which browsers do not send to any server. AnyRecall takes it out of the address as soon as it has read it, and stores the note only when you press Save locally. Your browser may keep the first address in its history, and sync that history to your other devices if you turned that on.
 
 INSIIT does not tell AnyRecall who you are and does not sign you in. After you open AnyRecall from INSIIT, the app offers a button to sign in with your IITGN Google account. The offer contacts neither the server nor Google until you press it.
 
@@ -32,9 +32,11 @@ Turning it on shows a recovery code. A new device needs that code, or a device t
 
 Items already in your cloud library are encrypted on the next sync and their readable copies are deleted; earlier readable copies can remain in backups and recovery copies for up to 28 days, as described below. Export still downloads readable ZIP files, so keep them private. The app itself is delivered by the server, so a changed version of the app could read the key: encryption protects the stored library, not against the people who run the service changing the app.
 
-## WhatsApp and Telegram bots
+## Telegram and WhatsApp bots
 
-The pilot on Azure also had two opt-in bots, for WhatsApp and for Telegram. Both ended with it on 6 December 2026, and no server runs them now. They worked on the server: it read and searched what students sent to them, and that part of a library stayed readable by the server even when the rest was end-to-end encrypted. What the bots stored is deleted with the rest of the Azure server's data. WhatsApp (Meta) and Telegram keep chats under their own terms, so delete the chat there too if you want it gone. The notices students agreed to are in the repository: docs/pilot/whatsapp-privacy.md and docs/pilot/telegram-privacy.md.
+The pilot on Azure also had an opt-in Telegram bot. It ended with the pilot on 6 December 2026, and no server runs it now. It worked on the server: it stored what students sent to it in their cloud library, and searched that library for them. In an end-to-end encrypted library it could read and search only what was sent to it, and that part stayed readable by the server. What the bot stored is deleted with the rest of the Azure server's data. Telegram keeps chats under its own terms, so delete the chat there too if you want it gone. The notice students agreed to is in the repository: docs/pilot/telegram-privacy.md.
+
+A WhatsApp bot was also built, but it was never opened to students. Its notice is in docs/pilot/whatsapp-privacy.md.
 
 ## Requests and technical records
 
@@ -48,7 +50,7 @@ Capturing a public webpage requests the URL you enter. The destination receives 
 
 Pause stops new background sync transfers on this device. It does not delete cloud copies. Sign-out ends this device's cloud session. The sign-out checkbox can additionally remove this account's downloaded originals and sync data here; local library originals remain unless you delete them separately.
 
-Keep offline downloads a verified original into this account's device storage. Remove download deletes that local offline copy, while retaining the cloud item and its searchable catalogue. Deleting a cloud item deletes its active cloud original and index and sends a tombstone to other syncing devices. Removing the cloud library removes its active cloud data, including its end-to-end encryption settings and any pairing in progress, and resets the vault so old devices cannot upload without starting again. Earlier manual exports and other independent copies are outside these deletion controls.
+Keep offline downloads a verified original into this account's device storage. Remove download deletes that local offline copy, while retaining the cloud item and its searchable catalogue. Deleting a cloud item deletes its active cloud original and index, and what the server's records say about it, such as its title and source. A marker without those details stays, so that your other syncing devices remove the item too. Removing the cloud library removes its active cloud data, including its end-to-end encryption settings and any pairing in progress, and resets the vault so old devices cannot upload without starting again. Earlier manual exports and other independent copies are outside these deletion controls.
 
 The server backs up its database daily and keeps the newest 14 backups. They hold accounts and item details such as titles, not originals. Whoever runs the server may also keep recovery copies of the files and backups, on another machine or in storage that keeps deleted files for a time. Deletion removes active access at once, but deleted content can remain in backups and recovery copies for up to 28 days.
 
@@ -62,4 +64,4 @@ Browser storage can be cleared or evicted. Persistent storage requests are best-
 
 ## Contact
 
-Ask whoever runs your server about your data on it; Settings shows their contact. Report problems with the app at https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues . Do not attach private documents, credentials or identifying content to public issues. Changes to data handling require an updated policy.
+Ask whoever runs your server about your data on it; Settings shows their contact. For data on the Azure server that ended, write to a member of the project team at their IITGN address. Report problems with the app at https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues . Do not attach private documents, credentials or identifying content to public issues. Changes to data handling require an updated policy.

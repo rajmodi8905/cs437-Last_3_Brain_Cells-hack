@@ -12,7 +12,7 @@ The runtime image includes the built PWA, browser WASM/workers, bundled server a
 
 Originals/index bundles live in a private Azure Blob container. Database backups go to a separate private container. Use the VM's system-assigned managed identity, with Storage Blob Data Contributor scoped to this pilot's storage account or its required containers. Leave `PILOT_MANAGED_IDENTITY_CLIENT_ID` blank for that identity. Configure Blob versioning and soft-delete retention for both blobs and containers before launch; database backups do not contain original bytes. Account operators can read content, unless a student turns on end-to-end encryption for their library (see below); items sent to the Telegram bot stay readable either way.
 
-The app opens/migrates PostgreSQL before listening and attempts a database backup at startup, then every 24 hours, retaining the newest 14 logical backups. A healthy HTTP process does not prove a successful backup or available originals: check both explicitly. Preserve the PostgreSQL and Caddy data directories during upgrades; never delete them as a deployment cleanup step.
+The app opens/migrates PostgreSQL before listening. It backs up the database when the last usable backup is 24 hours old or comes from another database version, which it checks at startup and every 10 minutes, retaining the newest 14 logical backups. A restart alone therefore makes no new backup; run `backup.mjs now` before risky work. A healthy HTTP process does not prove a successful backup or available originals: check both explicitly. Preserve the PostgreSQL and Caddy data directories during upgrades; never delete them as a deployment cleanup step.
 
 ## Build an immutable candidate
 

@@ -8,7 +8,7 @@ This folder covers the server side of AnyRecall (called Campus Recall until 12 N
 
 It was deployed on 6 November 2026, and [PR #35](https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/pull/35) merged its implementation, packaging and deployment tests into `main` on 8 November. Real Google sign-in with the owner’s IITGN account, hosted recovery and PWA browser checks passed. See the [release record](2026-11-06-release.md) and [7 November owner phone check and evidence limits](2026-11-07-phone-check.md). The completed 3 November submission and its S1–S15 evidence retain their original scope. Merging the source does not replace the deployed immutable image.
 
-Its runbook is [deployment.md](deployment.md). Both bots below ended with it.
+Its runbook is [deployment.md](deployment.md). The Telegram bot below ended with it. The WhatsApp bot was built but never opened to students.
 
 The opt-in Telegram channel ([telegram.md](telegram.md)) lets a student link the team's bot to their IITGN account; it then saves what they send into that account's own cloud library, searches it by meaning in the chat and sends originals back. It was deployed on the pilot on 12 November 2026, when the owner checked it on an iPhone ([record](telegram.md#checked-on-the-pilot)). See its [BotFather setup and local trial](telegram-setup.md), [privacy page](telegram-privacy.md) and the Telegram section of the [runbook](deployment.md). It is off unless its settings are given; the local checker stack keeps it off.
 

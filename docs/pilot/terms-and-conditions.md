@@ -14,9 +14,9 @@ You retain ownership of imported material. You are responsible for permission to
 
 Signing in does not upload your library. Explicitly including a library uploads originals, metadata, compatible embeddings and extracted content to your account's private cloud library on the server. The people who run the server can access this content: it is not end-to-end encrypted unless you turn that on in Settings. If you do, keep your recovery code, because nobody can reset it. Read the Privacy Policy before including a library. Processing and search remain on your devices without cloud inference.
 
-## WhatsApp and Telegram bots
+## Telegram and WhatsApp bots
 
-The pilot's opt-in WhatsApp and Telegram bots ended on 6 December 2026 and can no longer be used. The terms of WhatsApp, Meta and Telegram still apply to the chats you had with them.
+The pilot's opt-in Telegram bot ended on 6 December 2026 and can no longer be used. Telegram's own terms still apply to the chat you had with it. A WhatsApp bot was built but never opened to students.
 
 ## Check original sources
 

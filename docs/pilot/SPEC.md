@@ -48,21 +48,21 @@ The wire format, states and limits referred to below are defined in [protocol.md
 
 ### P08 — Idempotent, resumable upload
 
-**Statement:** Retrying an upload or completion with the same operation ID never creates a duplicate item, and an interrupted upload resumes without corrupting the stored original.
+**Statement:** Retrying an upload or completion with the same operation ID never creates a duplicate item, and an interrupted upload resumes without corrupting the stored original. What waits to be sent is never dropped silently: it stays when the sign-in ends or is renewed during a sync, and a file that the server refuses is named in Settings until "Sync now" gets it through or the student deletes it.
 
-**Test:** Drop the completion response and retry; restart the server mid-upload and resume; assert exactly one item with the correct hash.
+**Test:** Drop the completion response and retry; restart the server mid-upload and resume; assert exactly one item with the correct hash. `pilot/tests/interrupted-uploads.test.ts` covers an upload that expired, lost a part or met a full disk, and `pilot/tests/files-store-faults.test.ts` two that finish at the same moment. `pilot/tests/session-changes.test.ts` ends and renews the sign-in during a sync; in a browser, `pilot/e2e/session-changes.spec.ts` does so from another tab and sends a refused item again.
 
 ### P09 — Conflicts, tombstones and stale devices
 
-**Statement:** Writes carry an expected revision. Deletion wins over any older revision, a stale device cannot recreate a deleted item, and two renames from the same base revision produce a reported conflict instead of a silent overwrite.
+**Statement:** Writes carry an expected revision. Deletion wins over any older revision, a stale device cannot recreate a deleted item, and two renames from the same base revision produce a reported conflict instead of a silent overwrite. Of a deleted item the server keeps only the ID, revision and kind: its title, source, hash and keys are gone from the database once the delete commits. Backups made before then keep them until they expire.
 
-**Test:** Delete on A while B is offline with an older revision; reconnect B and replay its changes; assert the item stays deleted. Rename on both from the same revision and assert one succeeds and one reports a conflict.
+**Test:** Delete on A while B is offline with an older revision; reconnect B and replay its changes; assert the item stays deleted. Rename on both from the same revision and assert one succeeds and one reports a conflict. `pilot/tests/deleted-items.test.ts` reads everything the database holds after a renamed item is deleted, in the app and through the Telegram bot, and after an encrypted one is; it also deletes an item whose upload got no reply, and asserts that its device does not bring it back.
 
 ### P10 — Pause, vault removal and account switch
 
-**Statement:** Pause stops new transfers and polling on that device only. Remove cloud vault deletes all of the account's cloud objects and moves the vault to a new epoch that old devices cannot write to. Switching accounts never mixes two libraries, also when another tab of the same browser (which shares the session cookie) signs in as someone else.
+**Statement:** Pause stops new transfers and polling on that device only. Remove cloud vault deletes all of the account's cloud objects, also those a restored database does not name, and moves the vault to a new epoch that old devices cannot write to. Switching accounts never mixes two libraries, also when another tab of the same browser (which shares the session cookie) signs in as someone else.
 
-**Test:** Pause and assert no further sync requests; remove the vault and assert an old device's writes are rejected; sign in as another user and assert the first user's items are not visible. Two tabs share one cookie jar: after tab 2 switches to account B, tab 1's engine for A is refused with `ACCOUNT_CHANGED`, nothing of B's reaches A's catalogue or offline copies, tab 1 then shows B, and signing out in tab 1 leaves B signed in (`pilot/tests/account-switch.test.ts`).
+**Test:** Pause and assert no further sync requests; remove the vault and assert an old device's writes are rejected; sign in as another user and assert the first user's items are not visible. Two tabs share one cookie jar: after tab 2 switches to account B, tab 1's engine for A is refused with `ACCOUNT_CHANGED`, nothing of B's reaches A's catalogue or offline copies, tab 1 then shows B, and signing out in tab 1 leaves B signed in (`pilot/tests/account-switch.test.ts`). `pilot/tests/restored-server.test.ts` removes a library whose newest files are missing from the restored database, and asserts that none is left.
 
 ### P11 — All six formats within limits
 
@@ -78,15 +78,15 @@ The wire format, states and limits referred to below are defined in [protocol.md
 
 ### P13 — Durability, restart and backup
 
-**Statement:** Synced data survives server restarts and container replacement, and a backup can be restored to a working state.
+**Statement:** Synced data survives server restarts and container replacement, and a backup can be restored to a working state. Backups are made once a day, however often the server restarts, and a lost database connection does not stop the server.
 
-**Test:** Restart the API and storage, then verify catalogue and originals; restore a backup into a fresh environment and verify an item end to end.
+**Test:** Restart the API and storage, then verify catalogue and originals; restore a backup into a fresh environment and verify an item end to end. `pilot/tests/backup-schedule.test.ts` starts the server often, with a wrong clock and with a damaged backup; `pilot/tests/postgres-connections.test.ts` drops connections at rest and in the middle of a request.
 
 ### P14 — Hosted PWA
 
-**Statement:** The hosted origin serves the installable PWA over HTTPS with its workers, WASM runtime and policies; private API responses and signed object URLs are never cached by the service worker.
+**Statement:** The hosted origin serves the installable PWA over HTTPS with its workers, WASM runtime and policies; private API responses and signed object URLs are never cached by the service worker. No request for a page or file stops the server, however malformed.
 
-**Test:** On the hosted origin, install the PWA, check the service-worker caches for private responses, update to a new build and confirm the library and offline originals remain.
+**Test:** On the hosted origin, install the PWA, check the service-worker caches for private responses, update to a new build and confirm the library and offline originals remain. `pilot/tests/static-faults.test.ts` sends addresses such as `//`, leaves in the middle of a download and removes read permission, and asserts that the server still answers.
 
 ### P15 — Export, shutdown and privacy of metrics
 
@@ -102,9 +102,9 @@ The wire format, states and limits referred to below are defined in [protocol.md
 
 ### P17 — Sign in after opening from INSIIT
 
-**Statement:** A student who opens AnyRecall from the INSIIT app and is not signed in gets one button on the Library that goes straight to Google sign-in. Until they press it, nothing contacts the pilot API because of it, and Google is never contacted. INSIIT passes no identity, signing in uploads nothing by itself, and declining is remembered on that device.
+**Statement:** A student who opens AnyRecall from the INSIIT app and is not signed in gets one button on the Library that goes straight to Google sign-in, also where AnyRecall was already open. Until they press it, nothing contacts the pilot API because of it, and Google is never contacted. INSIIT passes no identity and signing in uploads nothing by itself. Declining, or choosing Local only, is remembered on that device until the student signs in.
 
-**Test:** In a browser, arrive with `?from=insiit`, assert that no pilot API request was made, press the button and assert that the next page is Google's with this site's callback; cancel there and return to Settings. Decline, arrive again and assert that the offer stays away. `pilot/tests/insiit-offer.test.ts` covers an expired session, a session that is still valid, an unreachable server and a server without Google sign-in.
+**Test:** In a browser, arrive with `?from=insiit`, assert that no pilot API request was made, press the button and assert that the next page is Google's with this site's callback; cancel there and return to Settings. Decline, arrive again and assert that the offer stays away. Arrive in a tab where AnyRecall is already open. Tap without a connection, and try again from Settings with one. `pilot/tests/insiit-offer.test.ts` covers an expired session, a session that is still valid, signing in from Settings instead, an unreachable server and a server without Google sign-in.
 
 ## End-to-end encryption (opt-in)
 
@@ -114,7 +114,7 @@ A student can turn on end-to-end encryption for their cloud library in Settings.
 
 **Statement:** For a sealed item the server holds only ciphertext and public fields: no original, title, source URL, extracted text, transcript or vector reaches it, in any database row, change-feed entry, saved result, stored object or backup. Devices seal before upload with a per-item key wrapped by the vault key, and list and open sealed items like plain ones. A library can be encrypted while it is included: encryption is turned on first, so its first upload is already sealed, and the library is not included if that fails. A server that no longer says the library is encrypted, because it was restored from an older backup, is told again before anything else is sent, and never gets a readable item.
 
-**Test:** Items whose content, title and index text hold a unique marker are synced from an encrypted library; the marker is in no item row, change, request body or stored object (`pilot/tests/e2ee-client.test.ts`, `e2ee-server.test.ts`), and on PostgreSQL and Azure Blob in no exported row and no object (`e2ee-durable.test.ts`). Encrypting while including sends nothing until the recovery code is confirmed and uploads each item sealed from the start, never as a reseal (`e2ee-first-upload.test.ts`). In a browser the upload request carries sealed fields and no title (`pilot/e2e/encryption.spec.ts`). After a restore from a backup made before encryption was turned on, the settings are back and no request or stored object holds the marker (`restored-server.test.ts`).
+**Test:** Items whose content, title and index text hold a unique marker are synced from an encrypted library; the marker is in no item row, change, request body or stored object (`pilot/tests/e2ee-client.test.ts`, `e2ee-server.test.ts`), and on PostgreSQL and Azure Blob in no exported row and no object (`e2ee-durable.test.ts`). Encrypting while including sends nothing until the recovery code is confirmed and uploads each item sealed from the start, never as a reseal (`e2ee-first-upload.test.ts`). In a browser the upload request carries sealed fields and no title (`pilot/e2e/encryption.spec.ts`). After a restore from a backup made before encryption was turned on, the settings are back and no request or stored object holds the marker (`restored-server.test.ts`). An upload that began in plain and expired before encryption was turned on starts over sealed (`interrupted-uploads.test.ts`).
 
 ### E2 — Another device needs the key
 
@@ -132,7 +132,7 @@ A student can turn on end-to-end encryption for their cloud library in Settings.
 
 **Statement:** After encryption is turned on, the plain items of the library (except bot items) are sealed in place under the next revision, from a device's own copy or after downloading and checking them, and their indexes follow. The server then forgets the plaintext: earlier change-feed entries, saved results and finished uploads no longer describe the item, and its plain objects are deleted after the commit. A rename made meanwhile is kept. Earlier readable copies can remain in backups and storage recovery copies for up to 28 days, and the setup screen and Privacy Policy say so.
 
-**Test:** `pilot/tests/e2ee-reseal.test.ts` (own items, another device's items with their index, a concurrent rename, stale and repeated reseals, and the store's forgetting on memory and PostgreSQL), `e2ee-durable.test.ts`, and in a browser `pilot/e2e/encryption.spec.ts`.
+**Test:** `pilot/tests/e2ee-reseal.test.ts` (own items, another device's items with their index, a concurrent rename, stale and repeated reseals, and the store's forgetting on memory and PostgreSQL), `e2ee-durable.test.ts`, and in a browser `pilot/e2e/encryption.spec.ts`. After a restore from a backup made before the sealing, devices do not ask again and again for the readable originals that are gone (`restored-server.test.ts`).
 
 ### E5 — Pairing passes the key safely
 

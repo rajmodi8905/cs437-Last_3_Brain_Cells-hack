@@ -54,4 +54,4 @@ The pilot ended on 6 December 2026 at 17:47 IST (12:17 UTC), and the bot stopped
 
 ## Contact
 
-Send `/help` to the bot for the team's contact email, or report a problem at https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues . Do not post private documents, user IDs or usernames in public issues.
+The bot no longer answers, so ask a member of the project team at their IITGN address about data it stored, or report a problem at https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues . Do not post private documents, user IDs or usernames in public issues.

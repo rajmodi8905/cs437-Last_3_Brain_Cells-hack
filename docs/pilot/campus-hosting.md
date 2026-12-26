@@ -20,7 +20,7 @@ flowchart LR
     end
     Files[("files/<br/>originals, search indexes")]
     Rows[("postgres/<br/>accounts, item details")]
-    Backups[("backups<br/>last 14 days of the database")]
+    Backups[("backups<br/>of the database, newest 14")]
   end
   App --> Nginx --> Api
   Api --> Files
@@ -45,7 +45,7 @@ Reading files, the AI models and search all run on students' devices. The server
 
 - **A Linux server** with about 1.3 GB of memory for the two containers. Building the image takes up to 10 GB of disk. After that, each student can use up to 200 MB.
 - **Docker Engine 28 or later** with its Compose plugin. Older versions let other machines on the same network reach the app's local port and go around nginx ([moby/moby#45610](https://github.com/moby/moby/issues/45610)).
-- **nginx and Certbot.**
+- **nginx and Certbot**, with Certbot's nginx plugin: `sudo apt install nginx certbot python3-certbot-nginx`.
 - **A domain name** that points to the server, with ports 80 and 443 open. This guide uses `recall.example.org`.
 - **A Google OAuth client** of type "Web application", with this redirect address:
 
@@ -79,7 +79,7 @@ sudo install -d -m 700 /srv/anyrecall /srv/anyrecall/postgres
 sudo install -d -m 700 -o 1000 -g 1000 /srv/anyrecall/files /srv/anyrecall-backups
 ```
 
-The app runs as user 1000. On its first start it puts a file named `.anyrecall-store` in `files` and in the backup folder. If that file is missing later, the app does not start, so a disk that is not mounted never looks like an empty library.
+The app runs as user 1000. On its first start it puts a file named `.anyrecall-store` in `files` and in the backup folder. If that file is missing later, or the two folders are swapped, the app does not start, so a disk that is not mounted never looks like an empty library.
 
 ### 3. Store the two secrets
 
@@ -138,10 +138,16 @@ If the server is too small to build the image, build it on another computer, fro
 
 ```sh
 docker build --platform linux/amd64 -f pilot/deploy/Dockerfile --target runtime -t anyrecall-campus .
-docker save anyrecall-campus | ssh SERVER sudo docker load
+docker save -o anyrecall-campus.tar anyrecall-campus
+scp anyrecall-campus.tar SERVER:
 ```
 
-Then start it on the server with `sudo docker compose up -d --no-build --wait`.
+Then load and start it on the server:
+
+```sh
+sudo docker load -i ~/anyrecall-campus.tar
+sudo docker compose up -d --no-build --wait
+```
 
 ### 7. Check it
 
@@ -155,7 +161,7 @@ Then give INSIIT the address, so that its tile and "Save to AnyRecall" buttons a
 
 ## Back it up
 
-The app backs up its database each time it starts and then once a day, and keeps the newest 14 backups. This shell function runs the backup commands:
+The app backs up its database at the first start, then once a day, and right after an update that changes the database. It keeps the newest 14 backups. This shell function runs the backup commands:
 
 ```sh
 backup() { sudo docker compose run --rm --no-deps app /app/server/backup.mjs "$@"; }
@@ -168,15 +174,22 @@ backup() { sudo docker compose run --rm --no-deps app /app/server/backup.mjs "$@
 | `backup verify`        | Checks that every item's original and search index are in the files folder |
 | `backup restore <key>` | Fills an empty database from a backup                                      |
 
-These backups hold accounts and item details, not students' files. Copy both folders to another machine every day, as root:
+These backups hold accounts and item details, not students' files. Copy both folders to another machine every day, as root. Make the folders there once:
 
 ```sh
-test -f /srv/anyrecall/files/.anyrecall-store &&
+ssh BACKUP_HOST mkdir -p anyrecall/backups anyrecall/files
+```
+
+Then copy every day:
+
+```sh
+test -f /srv/anyrecall-backups/.anyrecall-store &&
+  test -f /srv/anyrecall/files/.anyrecall-store &&
   rsync -a --delete /srv/anyrecall-backups/ BACKUP_HOST:anyrecall/backups/ &&
   rsync -a --delete /srv/anyrecall/files/ BACKUP_HOST:anyrecall/files/
 ```
 
-The first line stops the copy when the disk is not mounted; otherwise an empty folder would erase the good copy. The backups go first, so that every file they name is still there when the files are copied, unless a student has deleted it.
+The first two lines stop the copy when a disk is not mounted; otherwise its empty folder would erase the good copy. The backups go first, so that every file they name is still there when the files are copied, unless a student has deleted it.
 
 Whoever runs the other machine can read these copies, except in libraries with end-to-end encryption. If that machine keeps older versions of them, keep those for 14 days at most: the Privacy Policy promises that deleted content is gone from every copy after 28 days.
 
@@ -198,18 +211,21 @@ sudo docker compose up -d --wait
 
 **On another server:**
 
-1. On the old server, run `sudo docker compose stop app`, then `backup now`.
-2. On the new server, follow steps 1 to 5 above.
+1. On the old server, run `sudo docker compose stop app`, then `backup now`. If that server is lost, use the copies on the other machine.
+2. On the new server, follow steps 1 to 5 above, but leave out the Certbot command.
 3. Copy `/srv/anyrecall/files/` and `/srv/anyrecall-backups/` to the new server with `rsync -a` as root, which keeps the owners. If they came through a machine where you are not root, run `sudo chown -R 1000:1000` on both.
 4. Run the commands above from `sudo docker compose up -d --wait postgres` on.
-5. Point the domain name to the new server.
+5. Point the domain name to the new server, and then run the Certbot command. It works only once the name leads there.
 
-**What students notice** after a restore, or after an earlier snapshot of the whole server is put back:
+**An earlier snapshot of the whole server** can be put back too. If the snapshot also holds the server's memory, run `sudo docker compose restart` once afterwards. Devices compare their libraries only when they see that the database started again.
+
+**What students notice** after either:
 
 - They stay signed in, unless they signed in after the backup.
 - At its next sync each device compares its library with the server. It sends again what it had saved or renamed since the backup, and no one has to do anything.
 - Items deleted since the backup are listed again, though they may not open. Students can delete them again.
-- An item saved since the backup is lost if the device that saved it is gone. A copy that another device kept offline stays on that device.
+- An item saved since the backup, or encrypted since then, is lost if the device that saved it is gone. A copy that another device kept offline stays on that device. The lost item's files stay in the folder until the student removes the cloud library.
+- A cloud library that a student removed since the backup is listed again, though its files may be gone. If the student had set it up again since, their devices stop and offer to start again, and then list every item twice. Removing the cloud library once more and including it again clears both.
 
 ## Update it
 
@@ -219,13 +235,20 @@ sudo git -C /opt/anyrecall pull
 sudo docker compose up -d --build --wait
 ```
 
-The app is away for a few seconds. Devices keep their changes and send them when it is back. A new version can change the database, so to go back to the old version, check it out and restore the backup you just made. `sudo docker image prune` removes the images that are no longer used.
+The app is away for a few seconds. Devices keep their changes and send them when it is back. `sudo docker image prune` removes the images that are no longer used.
+
+A new version can change the database, so going back to the old one takes the backup you just made. Check out the old version and build it, then [restore that backup](#restore-it) on the same server:
+
+```sh
+sudo git -C /opt/anyrecall checkout OLD_COMMIT
+sudo docker compose build app
+```
 
 ## Look after it
 
 - **Is it running?** `sudo docker compose ps` shows both containers as healthy.
 - **Logs:** `sudo docker compose logs --since 1h app`. They contain no titles, file names or addresses.
-- **Disk space:** below 2 GB of free space the app refuses new files. Devices keep them and try again later. Nothing already stored is harmed.
+- **Disk space:** below 2 GB of free space the app refuses new files. Devices keep them and try again later. Nothing already stored is harmed, and students can still delete items.
 - **Security updates** for nginx, Docker and the system are yours. Node and PostgreSQL come with this repository, so update it too.
 
 ## How many students it can serve
@@ -250,5 +273,5 @@ The [Azure pilot](deployment.md) ended on 6 December 2026.
 | Encrypted on the disk | Yes, by Azure                               | Only if you encrypt the disk                         |
 | A deleted file        | Recoverable by the operator for 28 days     | Gone at once, except in copies you made              |
 | HTTPS                 | Caddy                                       | nginx and Certbot                                    |
-| Bots                  | Telegram and WhatsApp                       | None                                                 |
+| Bots                  | Telegram (WhatsApp was built, never opened) | None                                                 |
 | Test                  | Automated tests and checks on the live site | Automated tests in Docker, then step 7 on the server |
