@@ -50,10 +50,11 @@ export interface Mapping {
   /** Index key this device cannot publish, such as one built by an older model. */
   skippedIndex?: string;
   /**
-   * The item was in the cloud, or may have been, before the server went back to an older backup.
-   * Its files may still be there, so deleting it here is sent even if it is not uploaded again yet.
+   * The server may have something of this item although its upload is not finished here: its files
+   * from before an older backup was restored, or an upload whose answer was lost. Deleting the
+   * item here is therefore sent.
    */
-  wasInCloud?: true;
+  mayBeInCloud?: true;
 }
 
 /** A write saved before it is sent, so a retry reuses the same operation IDs. */
@@ -129,8 +130,12 @@ export interface SyncSnapshot {
 
 export interface SyncStateStore {
   load(): Promise<SyncSnapshot>;
-  /** Must replace the whole snapshot atomically. */
-  save(snapshot: SyncSnapshot): Promise<void>;
+  /**
+   * Replaces the whole snapshot with what `change` makes of the one stored now, in one step, as
+   * another tab or a button may have saved something since it was read. If `change` throws,
+   * nothing is saved.
+   */
+  update(change: (stored: SyncSnapshot) => SyncSnapshot): Promise<void>;
 }
 
 export const emptySnapshot = (): SyncSnapshot => ({

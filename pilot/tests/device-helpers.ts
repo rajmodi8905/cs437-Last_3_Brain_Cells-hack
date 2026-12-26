@@ -161,20 +161,20 @@ export class Device {
         return this.net.fetchImpl(input, init);
       },
     });
-    const { state, library, offline, remoteIndex, vaultSecret } = this;
-    this.engine = new SyncEngine({
-      api: this.api,
-      library,
-      state,
-      offline,
-      remoteIndex,
-      vaultSecret,
-      libraryId: 'library',
-    });
+    this.engine = this.otherTab();
     this.epoch = (await this.api.signIn(idToken())).vault.epoch;
     this.net.controls.log.length = 0;
     this.sent.length = 0;
     return this;
+  }
+
+  /** The engine of one more tab on this device. */
+  otherTab() {
+    const { api, state, library, offline, remoteIndex, vaultSecret } = this;
+    return new SyncEngine({
+      ...{ api, state, library, offline, remoteIndex, vaultSecret },
+      libraryId: 'library',
+    });
   }
 
   save(title: string) {

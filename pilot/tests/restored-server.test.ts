@@ -334,6 +334,28 @@ describe.each(kinds)('P16 devices and an older backup, $where', ({ open, skip })
     expect((await phone.engine.catalogue())[0]).toHaveProperty('sealed');
   });
 
+  test('E4 seals an item again that two devices had sealed at the same time', async () => {
+    const { phone, laptop, backup } = await start();
+    phone.save('Medical report');
+    await phone.sync();
+    await laptop.sync();
+    const code = await phone.engine.turnOnEncryption();
+    await laptop.unlock(code);
+    const restore = await backup();
+    // The laptop is a moment earlier, so the server refuses what the phone sends.
+    phone.before(/^POST .*\/upload$/, () => laptop.engine.runOnce());
+    await phone.engine.runOnce();
+    await laptop.sync();
+
+    // Encrypted again, but with this item readable, and its readable file is gone.
+    const restored = await restore();
+    for (const device of [phone, laptop]) await device.connect(restored);
+    for (const device of [phone, laptop, phone]) await device.sync();
+    const [report] = await laptop.engine.catalogue();
+    expect(report).toMatchObject({ title: 'Medical report', sealed: { metaRevision: 1 } });
+    expect(await laptop.engine.download(report.globalId)).toEqual(original('Medical report'));
+  });
+
   test('E1 seals anew when another device encrypted the library again', async () => {
     const { phone, laptop, backup } = await start();
     phone.save('Locker plan');

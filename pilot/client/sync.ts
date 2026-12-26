@@ -41,7 +41,6 @@ import {
   type PairingKeys,
   type SealedItemFields,
   type SealedMeta,
-  type VaultE2eeSettings,
   type VaultKeys,
 } from '../contract/e2ee';
 import { ApiFailure, isSessionChanged, type ApiClient, type ChangeItem } from './api';
@@ -113,6 +112,8 @@ export interface SyncResult {
   needsResync?: true;
   /** The account's cloud storage is full; the waiting uploads are retried later. */
   quotaExceeded?: true;
+  /** The library was included, removed or reset on this device meanwhile, which ended this pass. */
+  libraryChanged?: true;
   /** Set when the engine refused to run against a library other than the included one. */
   blocked?: 'library-mismatch';
   /**
@@ -140,6 +141,9 @@ type UploadOp = Extract<PendingOp, { kind: 'upload' | 'reseal' }>;
 /** Encryption was turned on, here or on another device, while a pass was sending items readable. */
 class EncryptedMeanwhile extends Error {}
 
+/** The library was included, removed or reset on this device while a pass was running. */
+class LibraryChanged extends Error {}
+
 /** Whether two listings show the same readable copy of an item. */
 const sameCopy = (one?: ChangeItem, other?: ChangeItem) =>
   !!one &&
@@ -148,6 +152,13 @@ const sameCopy = (one?: ChangeItem, other?: ChangeItem) =>
   one.revision === other?.revision &&
   one.title === other.title &&
   one.contentSha256 === other.contentSha256;
+
+/** What a pass compares the saved state with later, to see what the student changed meanwhile. */
+const noted = ({ included, epoch, catalogue }: SyncSnapshot) => ({
+  included,
+  epoch,
+  items: Object.keys(catalogue),
+});
 
 /** For a library at another epoch: nothing the server said about the old one holds for it. */
 function forgetListing(snapshot: SyncSnapshot) {
@@ -213,10 +224,11 @@ export class SyncEngine {
   private offline?: OfflineStore;
   private indexVersion: string;
   private downloadRangeBytes: number;
-  private paused?: boolean;
+  /** Stops a running pass at its next step; the choice itself is in the saved state. */
+  private paused = false;
+  /** What the running pass read from the saved state, or left there last. */
+  private seen: { included: boolean; epoch?: number; items: string[] } = noted(emptySnapshot());
   private vaultSecret?: VaultSecretStore;
-  /** Encryption as this engine turned it on, for a pass that was running at the time. */
-  private turnedOn?: { epoch: number; settings: VaultE2eeSettings };
   /** Vault keys derived for the settings and epoch they were checked against. */
   private keyCache?: { vaultSalt: string; epoch: number; keys: VaultKeys };
   private pairing?: Pairing;
@@ -253,11 +265,25 @@ export class SyncEngine {
 
   /** Explicit opt-in: the signed-in user chose to sync this device's library. */
   async include(epoch: number) {
-    const snapshot = await this.state.load();
-    if (snapshot.libraryId && snapshot.libraryId !== this.libraryId)
-      throw new Error('This account is already syncing a different library on this device.');
-    if (snapshot.epoch !== epoch) forgetListing(snapshot);
-    await this.state.save({ ...snapshot, included: true, epoch, libraryId: this.libraryId });
+    await this.state.update((snapshot) => {
+      if (snapshot.libraryId && snapshot.libraryId !== this.libraryId)
+        throw new Error('This account is already syncing a different library on this device.');
+      if (snapshot.epoch !== epoch) forgetListing(snapshot);
+      return { ...snapshot, included: true, epoch, libraryId: this.libraryId };
+    });
+  }
+
+  /**
+   * Takes over which cloud library the account has now, as its session says. As long as this
+   * device's library is not included, nothing known of an earlier one counts, such as that it
+   * was encrypted.
+   */
+  async meet(epoch: number) {
+    await this.state.update((snapshot) => {
+      if (snapshot.included || snapshot.epoch === epoch) return snapshot;
+      forgetListing(snapshot);
+      return { ...snapshot, epoch };
+    });
   }
 
   /**
@@ -274,30 +300,35 @@ export class SyncEngine {
       failed: 0,
       indexed: 0,
     };
-    const snapshot = await this.state.load();
+    const snapshot = await this.readState();
     if (snapshot.included) return result;
     const restart = () => {
       snapshot.epoch = epoch;
       forgetListing(snapshot);
     };
     if (snapshot.epoch !== epoch) restart();
-    try {
-      await this.pull(snapshot, result);
-      if (!result.locked) {
-        await this.syncRemoteIndexes(snapshot, result);
-        await this.cleanOffline(snapshot);
+    return this.unlessChanged(result, async () => {
+      try {
+        await this.pull(snapshot, result);
+        if (!result.locked) {
+          await this.syncRemoteIndexes(snapshot, result);
+          await this.cleanOffline(snapshot);
+        }
+      } catch (cause) {
+        // Keep nothing, and let the app follow the session the browser has now.
+        if (isSessionChanged(cause)) throw cause;
+        if (cause instanceof ApiFailure && cause.code === 'RESYNC_REQUIRED') {
+          // Nothing of this device is mapped yet, so the library that follows is simply listed.
+          restart();
+          result.needsResync = true;
+        } else result.failed++;
       }
-    } catch (cause) {
-      // Keep nothing, and let the app follow the session the browser has now.
-      if (isSessionChanged(cause)) throw cause;
-      result.failed++;
-      // Nothing of this device is mapped yet, so a reset library is simply listed again.
-      if (cause instanceof ApiFailure && cause.code === 'RESYNC_REQUIRED') restart();
-    }
-    await this.state.save(snapshot);
-    return result;
+      await this.saveState(snapshot);
+      return result;
+    });
   }
 
+  /** The cloud items this device lists, by title. */
   async catalogue(): Promise<ChangeItem[]> {
     const { catalogue } = await this.state.load();
     return Object.values(catalogue).sort((a, b) => (a.title ?? '').localeCompare(b.title ?? ''));
@@ -368,11 +399,46 @@ export class SyncEngine {
     return bytes;
   }
 
+  /** The saved state, for a pass that goes on from it. */
+  private async readState() {
+    const snapshot = await this.state.load();
+    this.seen = noted(snapshot);
+    return snapshot;
+  }
+
+  /**
+   * Saves what a pass has learned. What the student chose since the pass read the state or saved
+   * it last, here or in another tab, stands: a pause, encryption, a deleted item, or a library
+   * that is another one now, which ends the pass.
+   */
   private async saveState(snapshot: SyncSnapshot): Promise<void> {
-    if (this.paused !== undefined) snapshot.paused = this.paused;
-    // The pass read its state before; without this it would forget that the library is encrypted.
-    if (this.turnedOn?.epoch === snapshot.epoch) snapshot.e2ee ??= this.turnedOn!.settings;
-    await this.state.save(snapshot);
+    const { included, epoch, items } = this.seen;
+    await this.state.update((stored) => {
+      if (stored.included !== included || stored.epoch !== epoch) throw new LibraryChanged();
+      snapshot.paused = stored.paused;
+      if (stored.epoch === snapshot.epoch) snapshot.e2ee ??= stored.e2ee;
+      for (const globalId of items)
+        if (!stored.catalogue[globalId]) this.forget(snapshot, globalId);
+      return snapshot;
+    });
+    this.seen = noted(snapshot);
+    if (snapshot.paused) this.paused = true;
+  }
+
+  /**
+   * Runs a pass. When the library or the session is another one meanwhile, what the pass has
+   * downloaded since goes again: the copies may just have been removed from this device.
+   */
+  private async unlessChanged(result: SyncResult, pass: () => Promise<SyncResult>) {
+    try {
+      return await pass();
+    } catch (cause) {
+      const libraryChanged = cause instanceof LibraryChanged;
+      if (libraryChanged || isSessionChanged(cause))
+        await this.cleanCopies((await this.state.load()).catalogue);
+      if (!libraryChanged) throw cause;
+      return { ...result, libraryChanged };
+    }
   }
 
   /** One pass. `retryRefused` also sends again what the server refused in an earlier one. */
@@ -385,9 +451,8 @@ export class SyncEngine {
       failed: 0,
       indexed: 0,
     };
-    const snapshot = await this.state.load();
-    if (this.paused === undefined) this.paused = snapshot.paused;
-    else snapshot.paused = this.paused;
+    const snapshot = await this.readState();
+    this.paused = !!snapshot.paused;
     if (!snapshot.included || snapshot.epoch === undefined) return result;
     if (this.paused) return { ...result, paused: true };
     if (snapshot.needsResync) return { ...result, needsResync: true };
@@ -395,19 +460,19 @@ export class SyncEngine {
     if (snapshot.libraryId !== this.libraryId) return { ...result, blocked: 'library-mismatch' };
 
     if (retryRefused) forgetRefusals(snapshot);
-    return this.pass(snapshot, result);
+    return this.unlessChanged(result, () => this.pass(snapshot, result));
   }
 
   /** Plans, reads what changed and sends. Encryption turned on meanwhile makes it start over. */
   private async pass(snapshot: SyncSnapshot, result: SyncResult): Promise<SyncResult> {
     await this.plan(snapshot, await this.library.listItems());
-    if (this.paused) return { ...result, paused: true };
     await this.saveState(snapshot);
+    if (this.paused) return { ...result, paused: true };
 
     try {
       await this.pull(snapshot, result);
-      if (this.paused) return { ...result, paused: true };
       await this.saveState(snapshot);
+      if (this.paused) return { ...result, paused: true };
       if (result.locked) return result;
       await this.syncRemoteIndexes(snapshot, result);
       await this.cleanOffline(snapshot);
@@ -415,7 +480,7 @@ export class SyncEngine {
       await this.saveState(snapshot);
     } catch (cause) {
       // Stop without changing this account's state, and let the app follow the session.
-      if (isSessionChanged(cause)) throw cause;
+      if (isSessionChanged(cause) || cause instanceof LibraryChanged) throw cause;
       result.failed++;
       if (cause instanceof ApiFailure && cause.code === 'RESYNC_REQUIRED') {
         snapshot.needsResync = true;
@@ -434,6 +499,7 @@ export class SyncEngine {
       try {
         await this.send(op, snapshot, result);
       } catch (cause) {
+        if (cause instanceof LibraryChanged) throw cause;
         if (isSessionChanged(cause)) {
           // Progress already made (an upload's ID and chunks) is kept for when it is back.
           await this.saveState(snapshot);
@@ -544,7 +610,7 @@ export class SyncEngine {
           (op) => op.kind === 'upload' && op.globalId === mapping.globalId,
         );
         if (upload && 'uploadId' in upload && upload.uploadId) continue;
-        if (mapping.wasInCloud) remove(1);
+        if (mapping.mayBeInCloud) remove(1);
         else {
           this.dropOps(snapshot, mapping.globalId);
           mapping.state = 'deleted';
@@ -627,6 +693,8 @@ export class SyncEngine {
       // over, sealed if the library is encrypted by now. Sealing an item in place goes on under
       // the upload it has, with every part sent again: a second one would count twice.
       const listed = new Map(page.changes.map(({ item }) => [item.globalId, item]));
+      // The revisions these belong to can stand for other changes now.
+      snapshot.resealSkipped = undefined;
       snapshot.ops = snapshot.ops.filter((op) => {
         const item = listed.get(op.globalId);
         if (op.kind === 'upload') {
@@ -655,13 +723,10 @@ export class SyncEngine {
         }
       }
       if (item.deleted) {
-        delete snapshot.catalogue[item.globalId];
         await this.offline?.delete(item.globalId);
-        if (mapping && mapping.state !== 'deleted') {
-          this.dropOps(snapshot, item.globalId);
-          mapping.state = 'deleted';
-          if (local.has(mapping.localId)) await this.library.deleteItem(mapping.localId);
-        }
+        const mine = mapping && mapping.state !== 'deleted' && local.has(mapping.localId);
+        this.forget(snapshot, item.globalId);
+        if (mine) await this.library.deleteItem(mapping.localId);
         continue;
       }
       const before = snapshot.catalogue[item.globalId];
@@ -754,12 +819,12 @@ export class SyncEngine {
     for (const mapping of snapshot.mappings) {
       const { localId, globalId, state } = mapping;
       const item = local.get(localId);
-      const wasInCloud =
+      const wasListed =
         state !== 'pending' && state !== 'deleted' && mapping.syncedRevision !== undefined;
-      if (known.has(globalId) || !item || !wasInCloud) continue;
+      if (known.has(globalId) || !item || !wasListed) continue;
       Object.assign(mapping, {
         state: 'pending',
-        wasInCloud,
+        mayBeInCloud: true,
         syncedTitle: item.title,
         syncedRevision: undefined,
         remoteTitle: undefined,
@@ -790,7 +855,7 @@ export class SyncEngine {
           if (op.uploadId && this.paused) return;
           const begun = op.uploadId ? await this.finishedUpload(op, epoch) : undefined;
           this.dropOps(snapshot, op.globalId);
-          if (!op.uploadId && !mapping?.wasInCloud) {
+          if (!op.uploadId && !mapping?.mayBeInCloud) {
             if (mapping) mapping.state = 'deleted';
             return;
           }
@@ -981,7 +1046,7 @@ export class SyncEngine {
     const { included, paused, needsResync, epoch } = await this.state.load();
     return {
       included,
-      paused: this.paused !== undefined ? this.paused : !!paused,
+      paused: !!paused,
       needsResync: !!needsResync,
       epoch,
     };
@@ -990,8 +1055,7 @@ export class SyncEngine {
   /** Pause stops all sync work on this device only; cloud data is untouched. */
   async setPaused(paused: boolean) {
     this.paused = paused;
-    const snapshot = await this.state.load();
-    await this.state.save({ ...snapshot, paused });
+    await this.state.update((snapshot) => ({ ...snapshot, paused }));
   }
 
   /** Downloads, verifies and keeps a cloud original on this device. */
@@ -1006,6 +1070,10 @@ export class SyncEngine {
       contentSha256: entry.contentSha256,
       mimeType: entry.mimeType ?? 'application/octet-stream',
     });
+    // Another tab may have removed this account's copies while it was downloading.
+    if ((await this.state.load()).catalogue[globalId]) return;
+    await this.offline.delete(globalId);
+    throw new Error('This item is not in the cloud library.');
   }
 
   /** Removes only this device's copy; the document stays in the cloud library. */
@@ -1033,17 +1101,16 @@ export class SyncEngine {
       if (!(cause instanceof ApiFailure) || !['ITEM_DELETED', 'NOT_FOUND'].includes(cause.code))
         throw cause;
     }
-    delete snapshot.catalogue[globalId];
     await this.remoteIndex?.delete(globalId);
     await this.offline?.delete(globalId);
-    const mapping = snapshot.mappings.find((m) => m.globalId === globalId);
-    if (mapping && mapping.state !== 'deleted') {
-      mapping.state = 'deleted';
-      this.dropOps(snapshot, globalId);
-      if ((await this.library.listItems()).some((item) => item.id === mapping.localId))
-        await this.library.deleteItem(mapping.localId);
-    }
-    await this.state.save(snapshot);
+    const mine = snapshot.mappings.find((m) => m.globalId === globalId && m.state !== 'deleted');
+    if (mine && (await this.library.listItems()).some((item) => item.id === mine.localId))
+      await this.library.deleteItem(mine.localId);
+    // A pass may have saved since: only this item is taken out of what it knows.
+    await this.state.update((latest) => {
+      this.forget(latest, globalId);
+      return latest;
+    });
   }
 
   /** Removes the whole cloud library for this account; this device then starts over, opted out. */
@@ -1064,20 +1131,24 @@ export class SyncEngine {
   }
 
   private async resetLocal(epoch: number) {
-    const snapshot = await this.state.load();
-    for (const entry of (await this.remoteIndex?.all()) ?? [])
-      await this.remoteIndex!.delete(entry.globalId);
-    for (const id of await this.offlineIds()) await this.offline!.delete(id);
+    await this.cleanCopies({});
     // A new epoch has no encryption settings; the old secret can open nothing any more.
     await this.vaultSecret?.delete();
     this.keyCache = undefined;
-    await this.state.save({ ...emptySnapshot(), epoch, libraryId: snapshot.libraryId });
+    await this.state.update(({ libraryId }) => ({ ...emptySnapshot(), epoch, libraryId }));
   }
 
   /** Offline copies only exist for live cloud items. */
-  private async cleanOffline(snapshot: SyncSnapshot) {
+  private async cleanOffline({ catalogue }: SyncSnapshot) {
     for (const id of await this.offlineIds())
-      if (!snapshot.catalogue[id] || snapshot.catalogue[id].deleted) await this.offline!.delete(id);
+      if (!catalogue[id] || catalogue[id].deleted) await this.offline!.delete(id);
+  }
+
+  /** Removes the search data and offline copies of cloud items that are not in `catalogue`. */
+  private async cleanCopies(catalogue: SyncSnapshot['catalogue']) {
+    for (const { globalId } of (await this.remoteIndex?.all()) ?? [])
+      if (!catalogue[globalId]) await this.remoteIndex!.delete(globalId);
+    for (const id of await this.offlineIds()) if (!catalogue[id]) await this.offline!.delete(id);
   }
 
   /** Cloud items' segments in the shape the app's search ranks. */
@@ -1188,6 +1259,7 @@ export class SyncEngine {
     );
     const wanted = new Set<string>();
     for (const item of Object.values(snapshot.catalogue)) {
+      if (this.paused) return;
       if (item.deleted || mine.has(item.globalId) || !item.contentSha256) continue;
       if (item.sealed) {
         if (await this.syncSealedIndex(snapshot, item, result)) wanted.add(item.globalId);
@@ -1303,6 +1375,8 @@ export class SyncEngine {
         if (this.paused) return undefined;
         return (await this.api.completeUpload(op.uploadId, { opId: op.completeOpId, epoch })).item;
       } catch (cause) {
+        // Without a clear answer, the server may have begun it all the same.
+        if (!op.uploadId && isTransient(cause)) this.mayHaveArrived(op, snapshot);
         if (attempt > 0 || !(cause instanceof ApiFailure) || cause.code !== 'NOT_FOUND')
           throw cause;
         this.startOver(op, snapshot);
@@ -1318,8 +1392,7 @@ export class SyncEngine {
    * so far and forgotten it, but not its file, so deleting the item here is still sent.
    */
   private startOver(op: UploadOp, snapshot: SyncSnapshot) {
-    const mapping = snapshot.mappings.find((m) => m.globalId === op.globalId);
-    if (op.uploadId && mapping) mapping.wasInCloud = true;
+    if (op.uploadId) this.mayHaveArrived(op, snapshot);
     Object.assign(op, {
       uploadId: undefined,
       chunkBytes: undefined,
@@ -1327,6 +1400,11 @@ export class SyncEngine {
       opId: this.newId(),
       completeOpId: this.newId(),
     } satisfies Partial<UploadOp>);
+  }
+
+  private mayHaveArrived(op: UploadOp, snapshot: SyncSnapshot) {
+    const mapping = snapshot.mappings.find((m) => m.globalId === op.globalId);
+    if (mapping) mapping.mayBeInCloud = true;
   }
 
   /**
@@ -1582,10 +1660,15 @@ export class SyncEngine {
    * Turns end-to-end encryption on for this account's library and returns the recovery code
    * to show the student. The secret is kept on this device before the request is sent, so a
    * lost reply never leaves the library encrypted under a key no device has; a retry sends the
-   * same settings again.
+   * same settings again. `shown` is the recovery code the student wrote down: encryption is not
+   * turned on with any other.
    */
-  async turnOnEncryption(epoch?: number): Promise<string> {
+  async turnOnEncryption(epoch?: number, shown?: string): Promise<string> {
     const { stored, epoch: at } = await this.secretToTurnOn(epoch);
+    const code = await encodeRecoveryCode(stored.secret);
+    // It belongs to a library that was removed since, or to the account that was signed in before.
+    if (shown !== undefined && shown !== code)
+      throw new Error('That recovery code can no longer be used. Start again to get a new one.');
     const keys = await deriveVaultKeys(stored.secret, fromBase64url(stored.vaultSalt));
     const settings = { vaultSalt: stored.vaultSalt, keyCheck: await keyCheck(keys, at) };
     try {
@@ -1597,10 +1680,10 @@ export class SyncEngine {
         await this.vaultSecret!.delete();
       throw cause;
     }
-    this.turnedOn = { epoch: at, settings };
-    const latest = await this.state.load();
-    await this.state.save({ ...latest, epoch: latest.epoch ?? at, e2ee: settings });
-    return encodeRecoveryCode(stored.secret);
+    await this.state.update((latest) =>
+      (latest.epoch ?? at) === at ? { ...latest, epoch: at, e2ee: settings } : latest,
+    );
+    return code;
   }
 
   /**
@@ -1647,6 +1730,12 @@ export class SyncEngine {
    */
   async prepareEncryption(epoch?: number): Promise<string> {
     return encodeRecoveryCode((await this.secretToTurnOn(epoch)).stored.secret);
+  }
+
+  /** Whether `code` is still the one encryption would be turned on with. */
+  async isPrepared(code: string) {
+    const stored = await this.vaultSecret?.get();
+    return !!stored && (await encodeRecoveryCode(stored.secret)) === code;
   }
 
   /** New device: starts pairing and returns the code to type on a device that has the key. */
@@ -1771,6 +1860,14 @@ export class SyncEngine {
     if (!(await this.vaultKeys(snapshot))) return undefined;
     const stored = await this.vaultSecret!.get();
     return stored && encodeRecoveryCode(stored.secret);
+  }
+
+  /** Takes a deleted item out of the list, with whatever still waits for it. */
+  private forget(snapshot: SyncSnapshot, globalId: string) {
+    delete snapshot.catalogue[globalId];
+    for (const mapping of snapshot.mappings)
+      if (mapping.globalId === globalId) mapping.state = 'deleted';
+    this.dropOps(snapshot, globalId);
   }
 
   private removeOp(snapshot: SyncSnapshot, op: PendingOp) {

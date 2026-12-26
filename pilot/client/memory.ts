@@ -89,6 +89,9 @@ export class MemorySyncStateStore implements SyncStateStore {
   async save(snapshot: SyncSnapshot) {
     this.snapshot = structuredClone(snapshot);
   }
+  async update(change: (stored: SyncSnapshot) => SyncSnapshot) {
+    this.snapshot = structuredClone(change(structuredClone(this.snapshot)));
+  }
 }
 
 export class MemoryRemoteIndexStore implements RemoteIndexStore {

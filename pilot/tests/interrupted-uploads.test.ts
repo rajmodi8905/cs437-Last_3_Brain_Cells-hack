@@ -139,6 +139,21 @@ it('sends a file again when the server lost a part of it', async () => {
   expect(await phone.engine.download(item.globalId)).toEqual(long('Hostel rules'));
 });
 
+it('takes up no quota for a deleted item whose upload began without an answer', async () => {
+  const server = await startPilotServer(5_000_000);
+  cleanups.push(() => server.close());
+  const phone = await device(server);
+  const used = () => server.store.committedBytes('google:subject-a');
+  const timetable = phone.library.add(hostelRules, long('Hostel rules'));
+  phone.net.controls.loseResponse = /\/upload$/;
+  expect((await phone.engine.runOnce()).failed).toBe(1);
+  expect(await used()).toBeGreaterThan(0);
+  phone.library.remove(timetable);
+  expect(await phone.engine.runOnce()).toMatchObject({ failed: 0 });
+  expect(await used()).toBe(0);
+  expect(await phone.titles()).toEqual([]);
+});
+
 it('sweeps parts whose upload is finished or unknown, and only those', async () => {
   const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   cleanups.push(() => logged.mockRestore());
