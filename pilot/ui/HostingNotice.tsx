@@ -20,15 +20,18 @@ export function HostingNotice({ hosting: { operator, endsAt } }: { hosting: Host
           <a href={`mailto:${operator.contact}`}>{operator.contact}</a>.
         </p>
       )}
-      {endsAt &&
-        (Date.parse(endsAt) > openedAt ? (
-          <p>
-            Cloud access and export end on {inIndia(endsAt)}. Download your cloud export before
-            then.
-          </p>
-        ) : (
-          <p>This server was due to close on {inIndia(endsAt)}. Download your cloud export now.</p>
-        ))}
+      {!endsAt ? (
+        <p>
+          Cloud access and export end when this server closes. No date is set. Keep your own copy of
+          important originals.
+        </p>
+      ) : Date.parse(endsAt) > openedAt ? (
+        <p>
+          Cloud access and export end on {inIndia(endsAt)}. Download your cloud export before then.
+        </p>
+      ) : (
+        <p>This server was due to close on {inIndia(endsAt)}. Download your cloud export now.</p>
+      )}
     </>
   );
 }

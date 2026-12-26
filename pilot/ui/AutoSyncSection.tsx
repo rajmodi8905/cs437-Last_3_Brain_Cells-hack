@@ -57,6 +57,11 @@ export function AutoSyncSection({
   const signedIn = view.status === 'signed-in';
   const on = signedIn && view.included && !view.paused && !view.needsResync;
   const error = actionError || view.error;
+  const tryAgain = (
+    <button className="button secondary" disabled={busy} onClick={act(() => controller.activate())}>
+      Try again
+    </button>
+  );
 
   return (
     <section className="surface settings-section" aria-labelledby="autosync-title" ref={section}>
@@ -84,21 +89,28 @@ export function AutoSyncSection({
         </p>
       )}
 
-      {/* Known only once the user chose to contact the server. */}
       {view.status !== 'local-only' && view.hosting && <HostingNotice hosting={view.hosting} />}
 
-      {/* Only useful before signing in: it explains how to sign in. */}
-      {view.entry === 'insiit' && !signedIn && (
-        <p className="notice" role="status">
-          You opened AnyRecall from INSIIT. INSIIT does not sign you in here. Set up Auto-sync to
-          sign in with your IITGN Google account.
-        </p>
-      )}
+      {/* Only useful before signing in, and where that is possible: it explains how. */}
+      {view.entry === 'insiit' &&
+        !signedIn &&
+        view.status !== 'unavailable' &&
+        view.status !== 'offline' && (
+          <p className="notice" role="status">
+            You opened AnyRecall from INSIIT. INSIIT does not sign you in here. Set up Auto-sync to
+            sign in with your IITGN Google account.
+          </p>
+        )}
       {view.status === 'local-only' && (
         <>
           <p>
             Local only. Your library stays on this device. Set up Auto-sync to contact the pilot
             service and sign in. Nothing uploads until you include your library.
+          </p>
+          {/* No server was asked, so nothing about one is known yet. */}
+          <p>
+            Cloud access and export end when the server closes. Once Auto-sync is set up, this page
+            says who runs the server and when it closes, if a date is set.
           </p>
           <button
             className="button secondary"
@@ -113,7 +125,13 @@ export function AutoSyncSection({
       {view.status === 'loading' && <p>Checking Auto-sync…</p>}
 
       {view.status === 'unavailable' && (
-        <p>Local only. Your library stays on this device. Auto-sync is not available here.</p>
+        <>
+          <p>
+            Local only. Your library stays on this device. The Auto-sync service cannot be reached.
+            If this device is offline, connect it and try again.
+          </p>
+          {tryAgain}
+        </>
       )}
 
       {view.status === 'offline' && (
@@ -165,13 +183,7 @@ export function AutoSyncSection({
               </ul>
             </>
           )}
-          <button
-            className="button secondary"
-            disabled={busy}
-            onClick={act(() => controller.activate())}
-          >
-            Try again
-          </button>
+          {tryAgain}
         </>
       )}
 
@@ -268,7 +280,8 @@ export function AutoSyncSection({
                 Nothing is uploaded until you include this device&apos;s library. Originals, titles,
                 extracted text and embeddings then go to your private cloud library on this server.
                 Processing and search stay on your devices. Authorized project operators can access
-                cloud content. Read the <a href="#/privacy">Privacy Policy</a> and{' '}
+                cloud content, and so can whoever runs this server, unless it is end-to-end
+                encrypted. Read the <a href="#/privacy">Privacy Policy</a> and{' '}
                 <a href="#/terms">Terms and Conditions</a> before including your library.
               </p>
               <IncludeLibrary

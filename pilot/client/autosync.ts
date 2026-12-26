@@ -163,6 +163,16 @@ export class AutoSyncController {
     return this.started;
   }
 
+  /**
+   * INSIIT can open its link where AnyRecall is already open. Only the address changes then, so
+   * it is read again.
+   */
+  private arriveAgain = () => {
+    if (applyEntry().from !== 'insiit') return;
+    this.set({ entry: 'insiit' });
+    void this.start().then(() => this.offerSignIn());
+  };
+
   private async offerSignIn() {
     if (this.view.entry !== 'insiit' || this.view.signOutPending) return;
     if (await this.services.preferences.get<boolean>(OFFER_DECLINED_KEY)) return;
@@ -197,6 +207,7 @@ export class AutoSyncController {
   private async resumeActivated() {
     // Drops entry and credential-like parameters from the address before anything else runs.
     const entry = typeof location !== 'undefined' ? applyEntry() : undefined;
+    if (typeof window !== 'undefined') window.addEventListener('hashchange', this.arriveAgain);
     if (entry?.from === 'insiit') this.set({ entry: 'insiit' });
     if (entry?.signIn) this.set({ signInResult: SIGN_IN_MESSAGES[entry.signIn] });
     if (entry?.signedIn) await this.confirmBotSignIn(entry.signedIn);
@@ -250,7 +261,7 @@ export class AutoSyncController {
       this.set({
         signInMode: config.signIn,
         googleReady: config.signIn === 'google',
-        hosting: config.hosting,
+        hosting: config.hosting ?? {},
       });
     } catch (cause) {
       await this.unreachable(cause);
@@ -322,6 +333,7 @@ export class AutoSyncController {
   /** Leave setup without contacting sign-in or polling again on the next reload. */
   async useLocalOnly() {
     await this.services.preferences.set(ACTIVATED_KEY, false);
+    await this.services.preferences.set(OFFER_DECLINED_KEY, true);
     this.detach();
     this.set({
       status: 'local-only',
@@ -358,8 +370,15 @@ export class AutoSyncController {
       account: session.account,
       email: session.email,
     });
+    // The latest choice counts: once this session ends, an earlier refusal hides no offer.
+    await this.services.preferences.set(OFFER_DECLINED_KEY, false);
     const snapshot = await this.state!.load();
-    this.set({ status: 'signed-in', email: session.email, error: undefined });
+    this.set({
+      status: 'signed-in',
+      email: session.email,
+      error: undefined,
+      signInOffer: false,
+    });
     await this.refresh(snapshot);
     if (snapshot.included) this.startLoop();
     else if (session.kind === 'whatsapp') {
@@ -696,6 +715,7 @@ export class AutoSyncController {
   }
 
   dispose() {
+    if (typeof window !== 'undefined') window.removeEventListener('hashchange', this.arriveAgain);
     this.detach();
     this.listeners.clear();
   }

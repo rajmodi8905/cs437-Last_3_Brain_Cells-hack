@@ -223,6 +223,10 @@
 .sync-choice {
   margin: 4px 0 18px;
 }
+/* Below another button, its shadow needs room. */
+.button + .sync-choice {
+  margin-top: 16px;
+}
 .sync-choice .field-help {
   margin: 8px 0 0;
 }

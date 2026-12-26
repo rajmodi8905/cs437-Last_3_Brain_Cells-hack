@@ -4,12 +4,14 @@ import { expect, test, type Page } from '@playwright/test';
 // Google sign-in mode (see playwright.config.ts); nothing reaches Google.
 const site = 'http://127.0.0.1:4611';
 
-/** Requests to the pilot API, in order. */
+/** Requests to the pilot API, and to any other site such as Google, in order. */
 function apiCalls(page: Page) {
   const calls: string[] = [];
   page.on('request', (request) => {
-    const { pathname } = new URL(request.url());
-    if (pathname.startsWith('/api/')) calls.push(pathname);
+    const { hostname, pathname, protocol } = new URL(request.url());
+    if (!protocol.startsWith('http')) return;
+    if (hostname !== '127.0.0.1') calls.push(request.url());
+    else if (pathname.startsWith('/api/')) calls.push(pathname);
   });
   return calls;
 }
@@ -87,17 +89,40 @@ test('declining the INSIIT offer is remembered and contacts nothing', async ({ p
   await arrive(page);
   await page.getByRole('button', { name: 'Not now' }).click();
   await expect(signIn(page)).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Your library' })).toBeFocused();
   await page.goto(`${site}/?from=insiit#/library`);
   await expect(page.getByRole('heading', { name: 'Your library' })).toBeVisible();
   await expect(signIn(page)).toHaveCount(0);
   expect(calls).toEqual([]);
 });
 
-test('a visit that did not come from INSIIT gets no offer', async ({ page }) => {
+test('a visit that did not come from INSIIT gets no offer, until INSIIT opens the same tab', async ({
+  page,
+}) => {
+  const calls = apiCalls(page);
   await page.goto(`${site}/#/library`);
   await page.getByRole('button', { name: 'Open my library' }).click();
   await expect(page.getByRole('heading', { name: 'Your library' })).toBeVisible();
   await expect(signIn(page)).toHaveCount(0);
+  await page.goto(`${site}/#/library?from=insiit`);
+  await expect(signIn(page)).toBeVisible();
+  await expect.poll(() => page.url()).toBe(`${site}/#/library`);
+  expect(calls).toEqual([]);
+});
+
+test('without a connection the tap says so in Settings, and trying again works', async ({
+  page,
+  context,
+}) => {
+  await arrive(page);
+  await context.setOffline(true);
+  await signIn(page).click();
+  const sync = page.getByRole('region', { name: 'Auto-sync' });
+  await expect(sync).toContainText('The Auto-sync service cannot be reached.');
+  await expect(sync).not.toContainText('You opened AnyRecall from INSIIT');
+  await context.setOffline(false);
+  await sync.getByRole('button', { name: 'Try again' }).click();
+  await expect(sync.getByRole('button', { name: 'Sign in with Google' })).toBeVisible();
 });
 
 test('where Google sign-in is off, the tap opens Settings, and signing in uploads nothing', async ({

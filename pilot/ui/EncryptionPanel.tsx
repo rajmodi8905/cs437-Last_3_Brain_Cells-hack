@@ -148,9 +148,9 @@ export function EncryptionPanel({
       {!encryption.on && !setupCode && (
         <>
           <p>
-            Off. Cloud copies are encrypted in storage, but the pilot service can read them. Turn
-            this on to encrypt originals, titles and search data on your devices before they are
-            uploaded.
+            Off. Cloud copies are encrypted in storage only if whoever runs the server set that up,
+            and they can read them either way. Turn this on to encrypt originals, titles and search
+            data on your devices before they are uploaded.
           </p>
           <button
             className="button secondary"

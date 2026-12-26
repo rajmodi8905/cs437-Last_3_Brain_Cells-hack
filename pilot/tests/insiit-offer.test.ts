@@ -1,4 +1,5 @@
 // P17: a student who opened AnyRecall from INSIIT is offered one tap to Google sign-in.
+import 'fake-indexeddb/auto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AnyRecallServices } from '../../src/app/services';
 import { AutoSyncController } from '../client/autosync';
@@ -6,7 +7,9 @@ import { AutoSyncController } from '../client/autosync';
 const values = new Map<string, unknown>();
 const services = () =>
   ({
-    engine: {},
+    engine: { indexItem: async () => undefined },
+    library: { listItems: async () => [] },
+    subscribeLibrary: () => () => undefined,
     preferences: {
       get: async <T>(key: string) => values.get(key) as T | undefined,
       set: async (key: string, value: unknown) => void values.set(key, value),
@@ -20,12 +23,19 @@ async function visit(href = 'https://recall.test/?from=insiit#/library') {
   await controller.start();
   return controller;
 }
-/** The service: `config` 'google' or 'dev', no session. Undefined: it cannot be reached. */
-function service(signIn?: 'google' | 'dev') {
+const session = {
+  csrf: 'c',
+  email: 'student.a@iitgn.ac.in',
+  account: 'a'.repeat(32),
+  vault: { epoch: 1 },
+};
+/** The service: `config` 'google' or 'dev', with a session or not. Undefined: not reachable. */
+function service(signIn?: 'google' | 'dev', signedIn = false) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
     if (!signIn) throw new TypeError('fetch failed');
-    return String(input).endsWith('/config')
-      ? Response.json({ signIn })
+    if (String(input).endsWith('/config')) return Response.json({ signIn });
+    return signedIn
+      ? Response.json(session)
       : Response.json({ error: { code: 'UNAUTHENTICATED' } }, { status: 401 });
   });
 }
@@ -55,6 +65,55 @@ describe('P17 the sign-in offer after opening from INSIIT', () => {
     ).toBeFalsy();
   });
 
+  it('appears when INSIIT opens its link where AnyRecall is already open', async () => {
+    const network = service('google');
+    const opened = { href: 'https://recall.test/#/library' };
+    const page = new EventTarget();
+    const history = { state: null, replaceState: vi.fn() };
+    vi.stubGlobal('location', opened);
+    vi.stubGlobal('window', page);
+    vi.stubGlobal('history', history);
+    const controller = new AutoSyncController(services());
+    await controller.start();
+    page.dispatchEvent(new Event('hashchange'));
+    expect(controller.getView().signInOffer).toBeFalsy();
+
+    opened.href = 'https://recall.test/#/library?from=insiit';
+    page.dispatchEvent(new Event('hashchange'));
+    await vi.waitFor(() => expect(controller.getView().signInOffer).toBe(true));
+    expect(history.replaceState).toHaveBeenCalledExactlyOnceWith(
+      null,
+      '',
+      'https://recall.test/#/library',
+    );
+    expect(network).not.toHaveBeenCalled();
+  });
+
+  it('is not made to a signed-in student, and a valid session never goes to Google', async () => {
+    service('google', true);
+    values.set('pilot-auto-sync-activated', true);
+    const signedIn = await visit();
+    expect(signedIn.getView().status).toBe('signed-in');
+    expect(signedIn.getView().signInOffer).toBeFalsy();
+
+    // In Local only the app does not know about the session until the tap.
+    values.clear();
+    const local = await visit();
+    expect(local.getView().signInOffer).toBe(true);
+    const go = vi.fn();
+    expect(await local.acceptSignInOffer(go)).toBe(false);
+    expect(go).not.toHaveBeenCalled();
+    expect(local.getView()).toMatchObject({ status: 'signed-in', signInOffer: false });
+  });
+
+  it('goes away when the student signs in from Settings instead', async () => {
+    service('google', true);
+    const controller = await visit();
+    expect(controller.getView().signInOffer).toBe(true);
+    await controller.activate();
+    expect(controller.getView()).toMatchObject({ status: 'signed-in', signInOffer: false });
+  });
+
   it('returns when a session of a student who uses Auto-sync has expired', async () => {
     values.set('pilot-auto-sync-activated', true);
     service('google');
@@ -71,8 +130,18 @@ describe('P17 the sign-in offer after opening from INSIIT', () => {
 
     values.clear();
     const second = await visit();
+    await second.activate();
     await second.useLocalOnly();
     expect(second.getView().signInOffer).toBe(false);
+    expect((await visit()).getView().signInOffer).toBeFalsy();
+
+    // Signing in later is the newer choice, so the offer helps again once that session ends.
+    vi.restoreAllMocks();
+    service('google', true);
+    await (await visit()).activate();
+    vi.restoreAllMocks();
+    service('google');
+    expect((await visit()).getView()).toMatchObject({ status: 'signed-out', signInOffer: true });
   });
 
   it.each([

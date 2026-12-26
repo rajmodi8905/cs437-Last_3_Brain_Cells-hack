@@ -170,6 +170,9 @@ describe('Who runs this server', () => {
     expect(text({ endsAt: '2026-12-06T12:17:00Z' })).toBe(
       'This server was due to close on 6 December 2026 at 17:47 IST. Download your cloud export now.',
     );
-    expect(text({ operator: hosting.operator })).not.toMatch(/end|close/);
+    for (const info of [{}, { operator: hosting.operator }])
+      expect(text(info)).toContain(
+        'Cloud access and export end when this server closes. No date is set.',
+      );
   });
 });
