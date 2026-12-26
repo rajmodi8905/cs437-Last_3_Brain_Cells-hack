@@ -229,6 +229,14 @@ Each statement needs its own automated test using a fresh library/fixtures. The 
 
 **Trace:** From the class 22 usability exchange: Nischay Bhutoria (TreeGPT) asked to choose the embedding model "as per use case" (issue #52). Eight small models were measured on the frozen corpus first. None found R4, the paraphrase with no shared words, at a threshold calibrated on the separate set, so no second model is offered as a vetted default.
 
+### S17 — Save links from other campus apps
+
+**Statement:** Another app or page can link to Add with a title and text after the `#`, as `#/add?title=…&text=…`. Opening the link fills in a note and does nothing else: nothing is saved until the student presses Save locally. The text is shown as plain text, cut to a note's limits with a notice, and never replaces something the student has started unless they choose it. It stays in the browser: no request carries it, and it leaves the address as soon as it is read.
+
+**Test:** Unit-test reading the link: Unicode, `&`, `?`, `#`, `+`, line breaks, markup, control characters, over-long titles and texts, and addresses that are not save links. In the UI, open a link over an empty form, over one the student has started (keep and replace), and through the welcome dialog with a detour to the Privacy Policy. On the production build, open a link in a fresh profile while recording every request; assert that no request contains its text, that a reload before saving leaves the library empty, and that the saved original equals the text exactly.
+
+**Trace:** From the instructor's December 2026 request to integrate the app with INSIIT or deploy it for campus use. Announcements and events there scroll away; a link lets a student keep one in their own library.
+
 ## Executable test coverage and October checkpoints
 
 Every S1–S15 statement now maps to executable suites in [tests/spec/coverage.json](tests/spec/coverage.json). `npm run check` checks that mapping; `npm test` executes the actual behavior. Storage/vector fixtures test code-controlled invariants; semantic/visual/speech outcomes use the pinned real models.

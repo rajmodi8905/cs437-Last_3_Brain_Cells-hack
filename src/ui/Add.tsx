@@ -3,6 +3,7 @@ import { ArrowRight, LoaderCircle, X } from 'lucide-react';
 import type { LibraryItem, LibraryRepository, SaveInput } from '../shared';
 import type { CaptureService } from '../app/services';
 import { plainMessage } from '../app/plainError';
+import type { SaveLink } from '../app/saveLink';
 import { takeShare } from '../app/shareTarget';
 import { fileProblem, sameFile } from '../app/fileCheck';
 import {
@@ -39,10 +40,13 @@ interface FolderNote {
 export function Add({
   repository,
   capture: { captureWebpage, extractHtml, extractPdfText, validateWebUrl },
+  link,
   onSaved,
 }: {
   repository: Pick<LibraryRepository, 'save'>;
   capture: CaptureService;
+  /** The note a "Save to AnyRecall" link asks for. */
+  link?: SaveLink;
   onSaved: (items: LibraryItem[], warning?: string) => void;
 }) {
   const [tab, setTab] = useState<'file' | 'note' | 'webpage'>('file');
@@ -173,6 +177,34 @@ export function Add({
       current = false;
     };
   }, []);
+  // A "Save to AnyRecall" link fills in a note. What the student has started is never replaced
+  // without asking.
+  const [offered, setOffered] = useState<SaveLink>();
+  const started = useRef(false);
+  started.current = files.length > 0 || [title, text, url].some((value) => value.trim());
+  const fillFrom = (from: SaveLink) => {
+    setOffered(undefined);
+    setTab('note');
+    setFiles([]);
+    setFolderNotes([]);
+    setTitle(from.title);
+    setText(from.text);
+    setUrl('');
+    setError('');
+    setShareNotice(
+      `This text came from a link. ${from.truncated ? 'Only its first 20,000 characters fit in a note. ' : ''}Check it, then save locally.`,
+    );
+  };
+  useEffect(() => {
+    if (!link) return;
+    if (started.current) setOffered(link);
+    else fillFrom(link);
+  }, [link]);
+  const question = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // The student may be further down a long note when the link opens.
+    if (offered) question.current?.scrollIntoView?.({ block: 'center' });
+  }, [offered]);
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
@@ -296,6 +328,27 @@ export function Add({
               </button>
             ))}
           </div>
+          {offered && (
+            <div className="notice" role="status" ref={question}>
+              <span>
+                A link brought new text{offered.title && <>: “{offered.title}”</>}. What you started
+                is still here.
+              </span>
+              <span className="button-row">
+                <button
+                  className="button secondary"
+                  type="button"
+                  disabled={busy || capturing}
+                  onClick={() => fillFrom(offered)}
+                >
+                  Use the new text
+                </button>
+                <button className="text-button" type="button" onClick={() => setOffered(undefined)}>
+                  Keep what I started
+                </button>
+              </span>
+            </div>
+          )}
           {tab === 'file' && (
             <>
               <input

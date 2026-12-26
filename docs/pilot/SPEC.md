@@ -94,6 +94,12 @@ The wire format, states and limits referred to below are defined in [protocol.md
 
 **Test:** Export a vault and compare hashes with the stored originals; inspect the metrics records and confirm they hold no document or query content.
 
+### P16 — One server without a cloud account
+
+**Statement:** The pilot runs on one server with PostgreSQL and two folders, behind the web server already there, without a cloud account. A synced original survives replacing every container, and a database backup with a copy of the folders restores on another server. A missing, unmarked or mixed-up folder stops the start instead of showing an empty library, and a full disk refuses new files without harming stored ones. The server sends its own security headers, and the app names who runs it and when it ends.
+
+**Test:** `npm run test:pilot:campus` runs the release image from `pilot/deploy/campus` behind nginx: it uploads an original, replaces the containers, takes the disk away, backs up and restores on a second server, comparing SHA-256 each time. `pilot/tests/files-*.test.ts` cover folder faults, settings, a full disk and PostgreSQL, and `pilot/tests/security-headers.test.ts` keeps the headers equal to the Azure proxy's. HTTPS and a real Google account are checked by hand on the server itself.
+
 ## End-to-end encryption (opt-in)
 
 A student can turn on end-to-end encryption for their cloud library in Settings. [e2ee-design.md](e2ee-design.md) has the design, formats and threat model; the wire changes are in [protocol.md](protocol.md#end-to-end-encrypted-items-opt-in). Plain libraries keep the behaviour of P01 to P15 exactly.
@@ -269,9 +275,3 @@ A message's content is kept only while it is handled, on Telegram and WhatsApp a
 Beyond T1 to T9: replies to one chat are spaced at least a second apart (Telegram allows about one message a second per chat) and HTTP 429 is waited out for Telegram's `retry_after`; downloads stop as soon as they pass the limit; the bot token appears in no error, log line or description, whether Telegram refuses a call, the server cannot be reached or the token is wrong; with `PILOT_TELEGRAM_ALLOWED_USERS` set, anyone else gets a "not open yet" reply and nothing of theirs is stored; settings are all or none and errors name the setting, never a value; a local trial may use development sign-in for linking only while listening on loopback, and behind a tunnel only with memory storage; linked accounts, links, Telegram-saved items and sessions opened from a Telegram link are kept on memory and PostgreSQL alike and survive a backup and restore (`pilot/tests/telegram-transport.test.ts`, `telegram-config.test.ts`, `telegram-store.test.ts`, `telegram-entry.test.ts`).
 
 While a search runs or a file the student sent is being indexed, the chat shows "typing…" until the reply; a search that has waited 5 seconds for a file of the same account being indexed first gets one short message saying so; a chat action that fails never changes a reply; and the server logs how long each search and index job took, with no query text or user (`pilot/tests/telegram.test.ts`, "Typing and slow searches"; [telegram.md](telegram.md#while-the-student-waits)).
-
-### P16 — One server without a cloud account
-
-**Statement:** The pilot runs on one server with PostgreSQL and two folders, behind the web server already there, without a cloud account. A synced original survives replacing every container, and a database backup with a copy of the folders restores on another server. A missing, unmarked or mixed-up folder stops the start instead of showing an empty library, and a full disk refuses new files without harming stored ones. The server sends its own security headers, and the app names who runs it and when it ends.
-
-**Test:** `npm run test:pilot:campus` runs the release image from `pilot/deploy/campus` behind nginx: it uploads an original, replaces the containers, takes the disk away, backs up and restores on a second server, comparing SHA-256 each time. `pilot/tests/files-*.test.ts` cover folder faults, settings, a full disk and PostgreSQL, and `pilot/tests/security-headers.test.ts` keeps the headers equal to the Azure proxy's. HTTPS and a real Google account are checked by hand on the server itself.

@@ -1228,6 +1228,53 @@
         }
       ],
       "remaining": []
+    },
+    {
+      "id": "S17",
+      "scope": "A link from another app fills in a note as plain text within the limits, asks before replacing a started one, saves only when asked, and sends its text nowhere",
+      "tests": [
+        {
+          "suite": "fast",
+          "file": "tests/app/save-link.test.tsx",
+          "title": "[S17] reads a title and text exactly, and only from a save link"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/save-link.test.tsx",
+          "title": "[S17] cuts a link to what a note can hold and drops control characters"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/save-link.test.tsx",
+          "title": "[S17] fills in a note, leaves the address clean and saves only when asked"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/save-link.test.tsx",
+          "title": "[S17] says when a long text was cut"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/save-link.test.tsx",
+          "title": "[S17] asks before replacing what the student started"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/save-link.test.tsx",
+          "title": "[S17] keeps the text through the welcome dialog and a look at the policies, not longer"
+        },
+        {
+          "suite": "browser",
+          "file": "tests/e2e/save-link.spec.ts",
+          "title": "[S17] a link from another app fills in a note, sends its text nowhere and saves only when asked"
+        },
+        {
+          "suite": "browser",
+          "file": "tests/e2e/save-link.spec.ts",
+          "title": "[S17] a link over a started note asks first, and the question fits a phone"
+        }
+      ],
+      "remaining": []
     }
   ],
   "releaseStatus": {

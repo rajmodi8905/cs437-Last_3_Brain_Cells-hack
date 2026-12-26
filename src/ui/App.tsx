@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useSyncExternalStore } from 'react';
 import { ArrowUpRight, Search, ShieldCheck, WifiOff, X } from 'lucide-react';
 import type { AnyRecallServices } from '../app/services';
+import { useSaveLink } from '../app/saveLink';
 import { useAnyRecall } from '../app/useAnyRecall';
 import { Add } from './Add';
 import { Viewer } from './Viewer';
@@ -18,6 +19,7 @@ export function App({ services }: { services: AnyRecallServices }) {
   const model = useAnyRecall(services);
   // Title, focus and scroll position follow the screen (see useScreenChange).
   useScreenChange(model.screen);
+  const saveLink = useSaveLink(model.screen);
   // Pilot Auto-sync runs app-wide once signed in and opted in.
   useEffect(() => {
     void getAutoSync(services).start();
@@ -220,7 +222,12 @@ export function App({ services }: { services: AnyRecallServices }) {
           )}
           {(screen === 'library' || screen === 'search') && <LibrarySearchScreen model={model} />}
           {screen === 'add' && (
-            <Add repository={repository} capture={services.capture} onSaved={saved} />
+            <Add
+              repository={repository}
+              capture={services.capture}
+              link={saveLink}
+              onSaved={saved}
+            />
           )}
           {screen === 'settings' && <SettingsScreen model={model} />}
           {(screen === 'privacy' || screen === 'terms') && (
