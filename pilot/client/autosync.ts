@@ -3,6 +3,7 @@
 import type { AnyRecallServices } from '../../src/app/services';
 import type { IndexedSegment, ItemKind, SearchableSegment, SourceLocation } from '../../src/shared';
 import { plainMessage } from '../../src/app/plainError';
+import type { HostingInfo } from '../contract/hosting';
 import {
   ApiFailure,
   createApiClient,
@@ -23,6 +24,8 @@ export interface AutoSyncView {
   signInMode?: 'google' | 'dev';
   /** Google sign-in is configured on this server. */
   googleReady: boolean;
+  /** Who runs this server and until when, if its operator says so. */
+  hosting?: HostingInfo;
   /** The user arrived through the INSIIT link. */
   entry?: 'insiit';
   /** The cloud item open in the viewer, and where in it. */
@@ -210,7 +213,11 @@ export class AutoSyncController {
     this.set({ status: 'loading' });
     try {
       const config = await this.api.config();
-      this.set({ signInMode: config.signIn, googleReady: config.signIn === 'google' });
+      this.set({
+        signInMode: config.signIn,
+        googleReady: config.signIn === 'google',
+        hosting: config.hosting,
+      });
     } catch (cause) {
       await this.unreachable(cause);
       return;

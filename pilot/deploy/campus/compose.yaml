@@ -1,0 +1,101 @@
+# AnyRecall on one server, without a cloud account: the app, PostgreSQL and two folders, behind
+# the web server that already runs there (nginx.conf.example).
+# Setup, updates, backups and restore: docs/pilot/campus-hosting.md.
+name: anyrecall
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: '10m'
+    max-file: '3'
+
+services:
+  app:
+    image: ${ANYRECALL_IMAGE:-anyrecall-campus}
+    build:
+      context: ../../..
+      dockerfile: pilot/deploy/Dockerfile
+      target: runtime
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    tmpfs: ['/tmp:size=16m,mode=1777']
+    mem_limit: 768m
+    pids_limit: 128
+    # Reachable from this machine only, so the web server in front cannot be bypassed. Docker
+    # before version 28 let neighbours on the same network reach such a port.
+    ports: ['127.0.0.1:${HOST_PORT:-4600}:4600']
+    environment:
+      PILOT_ORIGIN: https://${PILOT_DOMAIN:?Set PILOT_DOMAIN to the name students will open}
+      PILOT_TRUST_PROXY: '1'
+      PILOT_GOOGLE_CLIENT_ID: ${PILOT_GOOGLE_CLIENT_ID:?Set PILOT_GOOGLE_CLIENT_ID to the web OAuth client ID}
+      PILOT_GOOGLE_CLIENT_SECRET_FILE: /run/secrets/google_client_secret
+      PILOT_DATABASE_PASSWORD_FILE: /run/secrets/database_password
+      PILOT_FILES_DIR: /data/files
+      PILOT_BACKUP_DIR: /data/backups
+      PILOT_MIN_FREE_BYTES: ${PILOT_MIN_FREE_BYTES:-2000000000}
+      PILOT_BACKUP_EVERY_HOURS: '24'
+      PILOT_BACKUP_KEEP: '14'
+      PILOT_QUOTA_BYTES: ${PILOT_QUOTA_BYTES:-200000000}
+      PILOT_OPERATOR_NAME: ${PILOT_OPERATOR_NAME:?Set PILOT_OPERATOR_NAME, which the app shows to students}
+      PILOT_OPERATOR_CONTACT: ${PILOT_OPERATOR_CONTACT:?Set PILOT_OPERATOR_CONTACT to an email students can write to}
+      PILOT_ENDS_AT: ${PILOT_ENDS_AT:-}
+      PILOT_SIGN_IN_PER_MINUTE: ${PILOT_SIGN_IN_PER_MINUTE:-120}
+      PILOT_REQUESTS_PER_SECOND: ${PILOT_REQUESTS_PER_SECOND:-100}
+    secrets: [google_client_secret, database_password]
+    volumes:
+      # A missing folder stops the start: Docker must not create an empty one in its place when a
+      # disk is not mounted.
+      - type: bind
+        source: ${HOST_DATA_DIR:?Set HOST_DATA_DIR to the folder for the files and the database}/files
+        target: /data/files
+        bind: { create_host_path: false }
+      - type: bind
+        source: ${HOST_BACKUP_DIR:?Set HOST_BACKUP_DIR to the folder for database backups}
+        target: /data/backups
+        bind: { create_host_path: false }
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [frontend, database]
+    logging: *logging
+
+  postgres:
+    image: postgres:17.11-alpine@sha256:3540c0362c809df084ffac0ae69fe794515f9de92692f02178bcdce0ef0302ac
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pilot
+      POSTGRES_DB: pilot
+      POSTGRES_PASSWORD_FILE: /run/secrets/database_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets: [database_password]
+    volumes:
+      - type: bind
+        source: ${HOST_DATA_DIR:?Set HOST_DATA_DIR to the folder for the files and the database}/postgres
+        target: /var/lib/postgresql/data
+        bind: { create_host_path: false }
+    shm_size: 128m
+    mem_limit: 512m
+    pids_limit: 128
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U pilot -d pilot']
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [database]
+    logging: *logging
+
+networks:
+  frontend:
+  # No way in or out: only the app reaches the database.
+  database:
+    internal: true
+
+secrets:
+  google_client_secret:
+    file: ${HOST_SECRETS_DIR:?Set HOST_SECRETS_DIR to the folder with the two secret files}/google_client_secret
+  database_password:
+    file: ${HOST_SECRETS_DIR:?Set HOST_SECRETS_DIR to the folder with the two secret files}/database_password

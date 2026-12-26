@@ -1,6 +1,7 @@
 // Typed browser client for the pilot API (docs/pilot/protocol.md).
 import type { CloudItem, IndexBundle, PilotErrorCode } from '../contract';
 import type { SealedIndexDescriptor, SealedItemFields, VaultE2eeSettings } from '../contract/e2ee';
+import type { HostingInfo } from '../contract/hosting';
 
 /**
  * A cloud item as the change feed lists it. An end-to-end encrypted item arrives with only
@@ -58,7 +59,7 @@ export interface PairingState {
 }
 
 export interface ApiClient {
-  config(): Promise<{ signIn: 'google' | 'dev' }>;
+  config(): Promise<{ signIn: 'google' | 'dev'; hosting?: HostingInfo }>;
   /** Development servers only: a token for a typed email. */
   devToken(email: string): Promise<string>;
   /** The current session from the cookie, or undefined when signed out. */

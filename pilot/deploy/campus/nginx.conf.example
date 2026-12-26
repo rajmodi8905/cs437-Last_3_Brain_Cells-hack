@@ -1,0 +1,28 @@
+# The AnyRecall site for nginx on the same server. Put your name in server_name, save it with the
+# other sites, test it with `nginx -t`, reload, then let Certbot add HTTPS and the redirect.
+# The app sends its own security headers, so none are needed here.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name recall.example.org;
+    server_tokens off;
+
+    # Addresses contain document IDs and one-use sign-in codes. nginx repeats the address in its
+    # ordinary errors too, so only critical ones are kept.
+    access_log off;
+    error_log /var/log/nginx/anyrecall-error.log crit;
+
+    location / {
+        proxy_pass http://127.0.0.1:4600;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        # Replaces anything the visitor sent: the app limits requests by this address.
+        proxy_set_header X-Forwarded-For $remote_addr;
+
+        # The largest request is a search index of 24 MB.
+        client_max_body_size 25m;
+        # Keeps students' files out of nginx's temporary files.
+        proxy_request_buffering off;
+        proxy_max_temp_file_size 0;
+    }
+}

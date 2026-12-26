@@ -11,6 +11,7 @@ import {
   type PilotErrorCode,
   type WriteDecision,
 } from '../contract';
+import type { HostingInfo } from '../contract/hosting';
 import {
   MAX_SEALED_META_BYTES,
   newPairingCode,
@@ -25,6 +26,7 @@ import {
   validateVaultE2ee,
 } from '../contract/e2ee';
 import {
+  StorageFullError,
   VaultResetError,
   isSealed,
   publicItem,
@@ -108,6 +110,8 @@ export interface PilotServerOptions {
   devSigner?: (email: string) => string;
   /** Index versions accepted from devices; defaults to the pilot contract's list. */
   supportedIndexVersions?: readonly string[];
+  /** Who runs this server and until when; `/config` passes it on to the app. */
+  hosting?: HostingInfo;
   /** Enables `/auth/google/start` and `/auth/google/callback`. */
   google?: GoogleLoginOptions;
   limits?: Partial<RateLimits>;
@@ -1031,7 +1035,10 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
     }
 
     if (path === '/config' && method === 'GET') {
-      return send(res, 200, { signIn: options.devSigner ? 'dev' : 'google' });
+      return send(res, 200, {
+        signIn: options.devSigner ? 'dev' : 'google',
+        ...(options.hosting ? { hosting: options.hosting } : {}),
+      });
     }
 
     if (path === '/dev/token' && method === 'POST') {
@@ -1619,6 +1626,16 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
           cause.headers,
         );
       console.error('Pilot API error', cause);
+      // Retryable, so a waiting upload stays queued on the device until the operator makes room.
+      if (cause instanceof StorageFullError)
+        return send(
+          res,
+          507,
+          errorBody(
+            'INTERNAL_ERROR',
+            'The server has no room for new files right now. Yours stay on this device and are sent later.',
+          ),
+        );
       send(res, 500, errorBody('INTERNAL_ERROR', 'Something went wrong. Try again.'));
     });
   };

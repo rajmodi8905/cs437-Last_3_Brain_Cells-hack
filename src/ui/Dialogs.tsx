@@ -34,7 +34,7 @@ export function Dialogs({ model }: { model: AnyRecallModel }) {
             <div className="intro-detail">
               <span>
                 Local only needs no account. Optional Auto-sync uses your IITGN account and stores
-                included content on Azure. Processing and search run on your device.
+                included content on the server. Processing and search run on your device.
               </span>
             </div>
             <div className="intro-detail">

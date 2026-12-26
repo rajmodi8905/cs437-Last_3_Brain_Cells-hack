@@ -8,9 +8,10 @@ import { join } from 'node:path';
 import { cleanUpPilot, createPilotHandler } from './app';
 import { loadConfig } from './config';
 import { backupDatabase, pruneBackups } from './backup';
-import { AzureBlobObjectStore, managedIdentityCredential } from './blob';
 import { MemoryObjectStore, MemoryPilotStore } from './memory';
+import { openObjectStores } from './open-stores';
 import { PostgresPilotStore } from './postgres';
+import { withSecurityHeaders } from './security-headers';
 import { createStaticHandler } from './static';
 import { googleKeySource, staticKeySource } from './tokens';
 import { startWhatsAppBot } from './whatsapp/conversation';
@@ -67,19 +68,11 @@ const store =
         schema: storage.schema,
       })
     : new MemoryPilotStore();
-const openContainer = (container: string) =>
-  storage.kind === 'durable'
-    ? AzureBlobObjectStore.open(
-        'connectionString' in storage.blob
-          ? { connectionString: storage.blob.connectionString, container }
-          : {
-              accountUrl: storage.blob.accountUrl,
-              container,
-              credential: managedIdentityCredential({ clientId: storage.blob.clientId }),
-            },
-      )
-    : Promise.resolve(new MemoryObjectStore());
-const objects = await openContainer(storage.kind === 'durable' ? storage.blob.container : '');
+const stores =
+  storage.kind === 'durable' && store instanceof PostgresPilotStore
+    ? await openObjectStores(storage, () => store.isEmpty())
+    : undefined;
+const objects = stores?.objects ?? new MemoryObjectStore();
 
 // The opt-in WhatsApp channel (docs/pilot/whatsapp.md), only with its settings. Its bot state
 // lives next to the pilot's own: PostgreSQL with durable storage, memory otherwise.
@@ -135,10 +128,21 @@ const api = createPilotHandler({
   store,
   objects,
   quotaBytes: config.quotaBytes,
+  hosting: config.hosting,
   devSigner,
   google: config.clientSecret ? { clientSecret: config.clientSecret } : undefined,
   trustProxy: config.trustProxy,
-  limits: { signInBurst: config.signInPerMinute, signInPerMinute: config.signInPerMinute },
+  limits: {
+    signInBurst: config.signInPerMinute,
+    signInPerMinute: config.signInPerMinute,
+    // A minute's worth at once, as with the defaults.
+    ...(config.requestsPerSecond
+      ? {
+          addressBurst: config.requestsPerSecond * 60,
+          addressPerSecond: config.requestsPerSecond,
+        }
+      : {}),
+  },
   ...(whatsapp && bot
     ? {
         whatsapp: {
@@ -174,13 +178,19 @@ const api = createPilotHandler({
       }
     : {}),
 });
-const server = createServer(createStaticHandler(config.staticDir, api));
+const server = createServer(
+  withSecurityHeaders(config.origin, createStaticHandler(config.staticDir, api)),
+);
 server.listen(config.port, config.host, () => {
   console.log(`Pilot server on ${config.origin} (listening on ${config.host}:${config.port}).`);
   console.log(
-    storage.kind === 'durable'
-      ? `Storage: PostgreSQL (schema ${storage.schema}) and Azure Blob (container ${storage.blob.container}).`
-      : 'Storage is in memory only: everything is lost when the server stops.',
+    storage.kind !== 'durable'
+      ? 'Storage is in memory only: everything is lost when the server stops.'
+      : `Storage: PostgreSQL (schema ${storage.schema}) and ${
+          'files' in storage
+            ? `files in ${storage.files.dir}`
+            : `Azure Blob (container ${storage.blob.container})`
+        }.`,
   );
   if (devKey) console.log('Development sign-in is on: any typed IITGN email can sign in.');
   if (whatsapp)
@@ -227,8 +237,8 @@ void cleanUp();
 setInterval(cleanUp, 10 * 60_000).unref();
 
 // Database backups: one at start-up, then on the configured schedule, keeping the newest few.
-if (storage.kind === 'durable' && store instanceof PostgresPilotStore) {
-  const target = await openContainer(storage.backup.container);
+if (storage.kind === 'durable' && stores && store instanceof PostgresPilotStore) {
+  const target = stores.backups;
   const backUp = async () => {
     try {
       const { key } = await backupDatabase({ store, target });

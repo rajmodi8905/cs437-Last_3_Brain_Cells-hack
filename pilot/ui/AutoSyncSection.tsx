@@ -6,6 +6,7 @@ import { enterViewer } from '../../src/app/viewerHistory';
 import { bytes } from '../../src/ui/hooks';
 import { getAutoSync, syncSummary } from '../client/autosync';
 import { EncryptionPanel, IncludeLibrary } from './EncryptionPanel';
+import { HostingNotice } from './HostingNotice';
 
 const kindNames: Record<string, string> = {
   image: 'Image',
@@ -83,10 +84,8 @@ export function AutoSyncSection({
         </p>
       )}
 
-      <p>
-        Cloud access and export end on 6 December 2026 at 17:47 IST (12:17 UTC). Download your cloud
-        export before then.
-      </p>
+      {/* Known only once the user chose to contact the server. */}
+      {view.status !== 'local-only' && view.hosting && <HostingNotice hosting={view.hosting} />}
 
       {/* Only useful before signing in: it explains how to sign in. */}
       {view.entry === 'insiit' && !signedIn && (
@@ -267,7 +266,7 @@ export function AutoSyncSection({
             <>
               <p>
                 Nothing is uploaded until you include this device&apos;s library. Originals, titles,
-                extracted text and embeddings then go to your private Azure cloud library.
+                extracted text and embeddings then go to your private cloud library on this server.
                 Processing and search stay on your devices. Authorized project operators can access
                 cloud content. Read the <a href="#/privacy">Privacy Policy</a> and{' '}
                 <a href="#/terms">Terms and Conditions</a> before including your library.

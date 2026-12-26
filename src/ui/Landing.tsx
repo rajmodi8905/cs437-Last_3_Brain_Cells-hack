@@ -17,7 +17,7 @@ const claims: [string, string][] = [
   ],
   [
     'You choose what syncs',
-    'Local only keeps your library in this browser. Auto-sync sends included originals, extracted content and embeddings to private Azure storage. Search queries stay on your device.',
+    'Local only keeps your library in this browser. Auto-sync sends included originals, extracted content and embeddings to your private cloud library. Search queries stay on your device.',
   ],
   [
     'You hold the backup',

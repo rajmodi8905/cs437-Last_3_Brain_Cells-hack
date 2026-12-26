@@ -1,5 +1,8 @@
 // Pilot server settings from environment variables, checked before anything starts.
 import { readFileSync } from 'node:fs';
+import { isAbsolute, resolve } from 'node:path';
+import type { HostingInfo } from '../contract/hosting';
+import { foldersOverlap } from './files';
 import { GRAPH_API_VERSION } from './whatsapp/graph';
 
 export interface PilotConfig {
@@ -16,9 +19,17 @@ export interface PilotConfig {
   /** PEM private key for locally signed development tokens; only allowed on a local origin. */
   devKeyFile?: string;
   storage: StorageConfig;
+  /** Who runs this server and until when, shown in the app; absent when neither is set. */
+  hosting?: HostingInfo;
   /** Behind our own HTTPS proxy, which appends the client address to X-Forwarded-For. */
   trustProxy: boolean;
+  /** Sign-in requests a minute from one address; a Google sign-in makes two. */
   signInPerMinute: number;
+  /**
+   * API requests a second from one address (limits.ts when absent). An open app makes one every
+   * 15 seconds, and a whole campus can share one address.
+   */
+  requestsPerSecond?: number;
   /** The opt-in WhatsApp channel (docs/pilot/whatsapp.md); absent, the channel is off. */
   whatsapp?: WhatsAppConfig;
   /** The opt-in Telegram channel (docs/pilot/telegram.md); absent, the channel is off. */
@@ -68,36 +79,90 @@ export interface WhatsAppConfig {
   engineHost: EngineHostConfig;
 }
 
-export type StorageConfig =
-  | { kind: 'memory' }
+export type DurableStorage = {
+  kind: 'durable';
+  /** PostgreSQL connection URL; it may contain a password, so it is never logged. */
+  databaseUrl: string;
+  schema: string;
+} & (
   | {
-      kind: 'durable';
-      /** PostgreSQL connection URL; it may contain a password, so it is never logged. */
-      databaseUrl: string;
-      schema: string;
       blob:
         | { accountUrl: string; container: string; clientId?: string }
         | { connectionString: string; container: string };
       /** Database backups go to their own container in the same account. */
       backup: { container: string; everyHours: number; keep: number };
-    };
+    }
+  | {
+      /** Originals and index bundles in a folder on this server (docs/pilot/campus-hosting.md). */
+      files: { dir: string; minFreeBytes: number };
+      /** Database backups go to their own folder, best on another disk. */
+      backup: { dir: string; everyHours: number; keep: number };
+    }
+);
+
+export type StorageConfig = { kind: 'memory' } | DurableStorage;
 
 const SCHEMA = /^[a-z_][a-z0-9_]{0,62}$/;
 const CONTAINER = /^[a-z0-9](?!.*--)[a-z0-9-]{1,61}[a-z0-9]$/;
+
+/** Azure's own settings, which mean nothing when files are kept in a folder. */
+const AZURE_ONLY = [
+  'PILOT_BLOB_ACCOUNT_URL',
+  'PILOT_BLOB_CONNECTION_STRING',
+  'PILOT_BLOB_CONTAINER',
+  'PILOT_MANAGED_IDENTITY_CLIENT_ID',
+  'PILOT_BACKUP_CONTAINER',
+] as const;
+const FILES_ONLY = ['PILOT_BACKUP_DIR', 'PILOT_MIN_FREE_BYTES'] as const;
+
+function loadFolders(env: Record<string, string | undefined>) {
+  const stray = AZURE_ONLY.find((name) => !!env[name]);
+  if (stray)
+    throw new Error(`Use PILOT_FILES_DIR or Azure Blob storage, not both: remove ${stray}.`);
+  const folder = (name: string) => {
+    const value = env[name];
+    if (!value || !isAbsolute(value))
+      throw new Error(`${name} must be the full path of a folder on this server.`);
+    return resolve(value);
+  };
+  const dir = folder('PILOT_FILES_DIR');
+  const backupDir = folder('PILOT_BACKUP_DIR');
+  const staticDir = resolve(env.PILOT_STATIC_DIR ?? 'dist');
+  // Everything in the static folder is served to anyone, and one store must not list another's.
+  if (
+    foldersOverlap(dir, backupDir) ||
+    foldersOverlap(dir, staticDir) ||
+    foldersOverlap(backupDir, staticDir)
+  )
+    throw new Error(
+      'PILOT_FILES_DIR, PILOT_BACKUP_DIR and PILOT_STATIC_DIR must be separate folders, none inside another.',
+    );
+  const minFreeBytes = Number(env.PILOT_MIN_FREE_BYTES || 2_000_000_000);
+  if (!Number.isSafeInteger(minFreeBytes) || minFreeBytes < 0)
+    throw new Error('PILOT_MIN_FREE_BYTES must be a whole number of bytes.');
+  return { files: { dir, minFreeBytes }, backupDir };
+}
 
 function loadStorage(env: Record<string, string | undefined>, local: boolean): StorageConfig {
   const databaseUrl = env.PILOT_DATABASE_URL || undefined;
   const accountUrl = env.PILOT_BLOB_ACCOUNT_URL || undefined;
   const connectionString = env.PILOT_BLOB_CONNECTION_STRING || undefined;
-  if (!databaseUrl && !accountUrl && !connectionString) {
+  const folders = env.PILOT_FILES_DIR ? loadFolders(env) : undefined;
+  if (!folders) {
+    const stray = FILES_ONLY.find((name) => !!env[name]);
+    if (stray) throw new Error(`${stray} only applies with PILOT_FILES_DIR.`);
+  }
+  if (!databaseUrl && !accountUrl && !connectionString && !folders) {
     if (!local)
       throw new Error(
-        'A public pilot needs durable storage: set PILOT_DATABASE_URL and PILOT_BLOB_ACCOUNT_URL.',
+        'A public pilot needs durable storage: set PILOT_DATABASE_URL with PILOT_FILES_DIR (this server) or PILOT_BLOB_ACCOUNT_URL (Azure).',
       );
     return { kind: 'memory' };
   }
-  if (!databaseUrl || (!accountUrl && !connectionString))
-    throw new Error('Set PILOT_DATABASE_URL together with Blob storage, or neither.');
+  if (!databaseUrl || (!folders && !accountUrl && !connectionString))
+    throw new Error(
+      'Set PILOT_DATABASE_URL together with PILOT_FILES_DIR or Blob storage, or neither.',
+    );
   if (accountUrl && connectionString)
     throw new Error('Use PILOT_BLOB_ACCOUNT_URL or PILOT_BLOB_CONNECTION_STRING, not both.');
   if (connectionString && !local)
@@ -107,6 +172,20 @@ function loadStorage(env: Record<string, string | undefined>, local: boolean): S
   const schema = env.PILOT_DATABASE_SCHEMA ?? 'pilot';
   if (!SCHEMA.test(schema))
     throw new Error('PILOT_DATABASE_SCHEMA must be a plain lowercase name.');
+  const everyHours = Number(env.PILOT_BACKUP_EVERY_HOURS ?? 24);
+  if (!Number.isInteger(everyHours) || everyHours < 1 || everyHours > 168)
+    throw new Error('PILOT_BACKUP_EVERY_HOURS must be a whole number from 1 to 168.');
+  const keep = Number(env.PILOT_BACKUP_KEEP ?? 14);
+  if (!Number.isInteger(keep) || keep < 2 || keep > 365)
+    throw new Error('PILOT_BACKUP_KEEP must be a whole number from 2 to 365.');
+  if (folders)
+    return {
+      kind: 'durable',
+      databaseUrl,
+      schema,
+      files: folders.files,
+      backup: { dir: folders.backupDir, everyHours, keep },
+    };
   const container = env.PILOT_BLOB_CONTAINER ?? 'pilot';
   if (!CONTAINER.test(container))
     throw new Error('PILOT_BLOB_CONTAINER must be a valid Blob container name.');
@@ -121,12 +200,6 @@ function loadStorage(env: Record<string, string | undefined>, local: boolean): S
     throw new Error('PILOT_BACKUP_CONTAINER must be a valid Blob container name.');
   if (backupContainer === container)
     throw new Error('Backups need a separate container from the originals.');
-  const everyHours = Number(env.PILOT_BACKUP_EVERY_HOURS ?? 24);
-  if (!Number.isInteger(everyHours) || everyHours < 1 || everyHours > 168)
-    throw new Error('PILOT_BACKUP_EVERY_HOURS must be a whole number from 1 to 168.');
-  const keep = Number(env.PILOT_BACKUP_KEEP ?? 14);
-  if (!Number.isInteger(keep) || keep < 2 || keep > 365)
-    throw new Error('PILOT_BACKUP_KEEP must be a whole number from 2 to 365.');
   return {
     kind: 'durable',
     databaseUrl,
@@ -135,6 +208,40 @@ function loadStorage(env: Record<string, string | undefined>, local: boolean): S
       ? { accountUrl, container, ...(clientId ? { clientId } : {}) }
       : { connectionString: connectionString!, container },
     backup: { container: backupContainer, everyHours, keep },
+  };
+}
+
+/**
+ * Who runs this server and when it closes. Students are told who can read what they upload, so
+ * a server someone set up on their own disk has to say; `required` is that case.
+ */
+function loadHosting(
+  env: Record<string, string | undefined>,
+  required: boolean,
+): HostingInfo | undefined {
+  const name = env.PILOT_OPERATOR_NAME?.trim() || undefined;
+  const contact = env.PILOT_OPERATOR_CONTACT?.trim() || undefined;
+  if (!name !== !contact || (required && !name))
+    throw new Error(
+      'Set PILOT_OPERATOR_NAME and PILOT_OPERATOR_CONTACT together: the app shows students who runs this server.',
+    );
+  // eslint-disable-next-line no-control-regex
+  if (name && (name.length > 80 || /[\u0000-\u001f\u007f]/.test(name)))
+    throw new Error('PILOT_OPERATOR_NAME must be a plain name of at most 80 characters.');
+  if (contact && (contact.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contact)))
+    throw new Error('PILOT_OPERATOR_CONTACT must be an email address.');
+  const endsAt = env.PILOT_ENDS_AT || undefined;
+  if (
+    endsAt &&
+    (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(endsAt) ||
+      Number.isNaN(Date.parse(endsAt)) ||
+      new Date(endsAt).toISOString() !== endsAt.replace('Z', '.000Z'))
+  )
+    throw new Error('PILOT_ENDS_AT must be a UTC time such as 2027-05-31T18:29:00Z.');
+  if (!name && !endsAt) return undefined;
+  return {
+    ...(name && contact ? { operator: { name, contact } } : {}),
+    ...(endsAt ? { endsAt } : {}),
   };
 }
 
@@ -388,7 +495,10 @@ export function loadConfig(env: Record<string, string | undefined>): PilotConfig
     if (!LOOPBACK_LISTEN.has(host))
       throw new Error('PILOT_TELEGRAM_LOCAL_TRIAL needs PILOT_HOST to be a loopback address.');
     const durable =
-      env.PILOT_DATABASE_URL || env.PILOT_BLOB_ACCOUNT_URL || env.PILOT_BLOB_CONNECTION_STRING;
+      env.PILOT_DATABASE_URL ||
+      env.PILOT_BLOB_ACCOUNT_URL ||
+      env.PILOT_BLOB_CONNECTION_STRING ||
+      env.PILOT_FILES_DIR;
     if (devKeyFile && !local && durable)
       throw new Error(
         'PILOT_TELEGRAM_LOCAL_TRIAL with development sign-in behind a tunnel runs on memory storage only.',
@@ -414,11 +524,21 @@ export function loadConfig(env: Record<string, string | undefined>): PilotConfig
   const signInPerMinute = Number(env.PILOT_SIGN_IN_PER_MINUTE ?? 10);
   if (!Number.isSafeInteger(signInPerMinute) || signInPerMinute < 1)
     throw new Error('PILOT_SIGN_IN_PER_MINUTE must be a positive whole number.');
+  const requestsPerSecond = env.PILOT_REQUESTS_PER_SECOND
+    ? Number(env.PILOT_REQUESTS_PER_SECOND)
+    : undefined;
+  if (
+    requestsPerSecond !== undefined &&
+    (!Number.isSafeInteger(requestsPerSecond) || requestsPerSecond < 1)
+  )
+    throw new Error('PILOT_REQUESTS_PER_SECOND must be a positive whole number.');
   if (env.PILOT_TRUST_PROXY !== undefined && !['0', '1'].includes(env.PILOT_TRUST_PROXY))
     throw new Error('PILOT_TRUST_PROXY must be 0 or 1.');
   const quotaBytes = Number(env.PILOT_QUOTA_BYTES ?? 200_000_000);
   if (!Number.isSafeInteger(quotaBytes) || quotaBytes < 1)
     throw new Error('PILOT_QUOTA_BYTES must be a positive whole number.');
+  const storage = loadStorage(env, local || localTrial);
+  const hosting = loadHosting(env, 'files' in storage && !local && !localTrial);
   return {
     clientId,
     ...(clientSecret ? { clientSecret } : {}),
@@ -429,9 +549,11 @@ export function loadConfig(env: Record<string, string | undefined>): PilotConfig
     quotaBytes,
     allowedEmailDomain: 'iitgn.ac.in',
     devKeyFile,
-    storage: loadStorage(env, local || localTrial),
+    storage,
+    ...(hosting ? { hosting } : {}),
     trustProxy: env.PILOT_TRUST_PROXY === '1',
     signInPerMinute,
+    ...(requestsPerSecond ? { requestsPerSecond } : {}),
     ...(whatsapp ? { whatsapp } : {}),
     ...(telegram ? { telegram } : {}),
     ...(localTrial ? { localTrial: true as const } : {}),

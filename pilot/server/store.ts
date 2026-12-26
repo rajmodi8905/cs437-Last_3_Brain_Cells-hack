@@ -1,5 +1,5 @@
-// Storage boundary for the pilot API. Memory implementations back the tests; PostgreSQL and
-// Azure Blob implementations must keep the same guarantees (see docs/pilot/protocol.md).
+// Storage boundary for the pilot API. Memory implementations back the tests; PostgreSQL, Azure
+// Blob and plain-folder implementations must keep the same guarantees (docs/pilot/protocol.md).
 import type { CloudItem } from '../contract';
 import type { SealedIndexDescriptor, SealedItemFields, VaultE2eeSettings } from '../contract/e2ee';
 
@@ -100,6 +100,17 @@ export class VaultResetError extends Error {
   constructor() {
     super('The cloud library was reset.');
     this.name = 'VaultResetError';
+  }
+}
+
+/**
+ * Thrown by an object store that has no room for another file. What is stored stays as it was;
+ * devices keep the file and send it again later.
+ */
+export class StorageFullError extends Error {
+  constructor(options?: ErrorOptions) {
+    super('The storage disk has no room for another file.', options);
+    this.name = 'StorageFullError';
   }
 }
 

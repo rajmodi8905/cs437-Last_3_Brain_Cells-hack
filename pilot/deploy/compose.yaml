@@ -31,6 +31,9 @@ services:
       PILOT_BACKUP_EVERY_HOURS: '24'
       PILOT_BACKUP_KEEP: '14'
       PILOT_QUOTA_BYTES: ${PILOT_QUOTA_BYTES:-200000000}
+      PILOT_OPERATOR_NAME: ${PILOT_OPERATOR_NAME:-}
+      PILOT_OPERATOR_CONTACT: ${PILOT_OPERATOR_CONTACT:-}
+      PILOT_ENDS_AT: ${PILOT_ENDS_AT:-}
     secrets: [google_client_secret, database_password]
     depends_on:
       postgres:

@@ -1,0 +1,10 @@
+# For the test only: a real nginx in front of pilot/deploy/campus, with its example site file as
+# it is. nginx shares the app's network, so 127.0.0.1:4600 in that file is the app.
+services:
+  app:
+    ports: ['127.0.0.1::80']
+  nginx:
+    image: nginx:1.30.9-alpine
+    network_mode: service:app
+    volumes:
+      - ./nginx.conf.example:/etc/nginx/conf.d/default.conf:ro
