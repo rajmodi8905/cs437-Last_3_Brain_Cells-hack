@@ -533,6 +533,19 @@ describe.each(kinds)('P16 devices and an older backup, $where', ({ open, skip })
       expect(await phone.titles()).toEqual(['Mess menu']);
     });
 
+    test('go when the item is deleted, though its upload had finished without an answer', async () => {
+      const { phone, backup } = await start();
+      const restore = await backup();
+      const timetable = phone.save('Timetable');
+      await phone.syncUnanswered(/\/complete$/);
+      const restored = await restore();
+      expect(await restored.objects.list(`${OWNER}/`)).toHaveLength(1);
+      phone.library.remove(timetable);
+      await phone.connect(restored);
+      await phone.sync();
+      expect(await restored.objects.list(`${OWNER}/`)).toEqual([]);
+    });
+
     test('go with the whole library, though their own device is lost', async () => {
       const { laptop, restored, files } = await savedSince();
       await laptop.connect(restored);

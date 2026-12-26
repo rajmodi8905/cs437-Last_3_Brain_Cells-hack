@@ -69,7 +69,7 @@ Every page also has `history`, an ID of the server's database and its current ru
 
 - An item it saved that the feed does not have is uploaded again under the same `globalId`, and a missing index is published again.
 - If the server's revision of an item is lower than the one the client knows, the client sends its title again as a rename, also over a title given since the restore. At the same revision or a higher one, a different title on the server is taken over. Sealing raises the revision but not the title's age, so a copy sealed since then counts as one revision lower.
-- An upload whose item the server does not list starts over from its first byte, sealed if the library is encrypted by now. Sealing an item in place goes on under the upload it has, with every part sent again.
+- An upload whose item the server does not list starts over from its first byte, sealed if the library is encrypted by now. If the item is deleted on the device before that, the delete is still sent, because the file may have arrived before the restore. Sealing an item in place goes on under the upload it has, with every part sent again.
 - An item it had deleted is listed again and left to the user. Copies kept offline stay on the device. An item that another device deletes before the device that saved it has compared comes back too, because the server did not know it yet.
 - If nothing differs, it sends nothing.
 

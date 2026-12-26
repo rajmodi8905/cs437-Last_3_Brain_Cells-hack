@@ -134,6 +134,9 @@ const nothingIfGone = (cause: unknown) => {
   throw cause;
 };
 
+/** An original on its way: a new item, or a readable one that is sealed in place. */
+type UploadOp = Extract<PendingOp, { kind: 'upload' | 'reseal' }>;
+
 /** Encryption was turned on, here or on another device, while a pass was sending items readable. */
 class EncryptedMeanwhile extends Error {}
 
@@ -627,7 +630,10 @@ export class SyncEngine {
       snapshot.ops = snapshot.ops.filter((op) => {
         const item = listed.get(op.globalId);
         if (op.kind === 'upload') {
-          if (!item) Object.assign(op, this.fromTheStart(), { sealed: undefined });
+          if (!item) {
+            this.startOver(op, snapshot);
+            op.sealed = undefined;
+          }
           return true;
         }
         if (op.kind !== 'reseal' || !sameCopy(item, snapshot.catalogue[op.globalId])) return false;
@@ -1231,7 +1237,7 @@ export class SyncEngine {
    * before anything is sent, so a resumed upload seals exactly the same ciphertext again.
    */
   private async sealForUpload(
-    op: Extract<PendingOp, { kind: 'upload' | 'reseal' }>,
+    op: UploadOp,
     snapshot: SyncSnapshot,
     meta: SealedMeta,
     bytes: Uint8Array,
@@ -1249,9 +1255,8 @@ export class SyncEngine {
         metaRevision: 1,
       });
       // Under new operation IDs: by the ones so far, the server may have begun it readable.
-      Object.assign(op, this.fromTheStart(), {
-        sealed: { wrappedKey: await wrapItemKey(keys, itemKey), sealedMeta },
-      });
+      this.startOver(op, snapshot);
+      op.sealed = { wrappedKey: await wrapItemKey(keys, itemKey), sealedMeta };
       await this.saveState(snapshot);
     }
     const payload = await sealOriginal(itemKey, bytes, { globalId: op.globalId, epoch });
@@ -1272,14 +1277,7 @@ export class SyncEngine {
    * readable in a library that is encrypted by now: it then returns undefined too.
    */
   private async transfer(
-    op: {
-      opId: string;
-      completeOpId: string;
-      uploadId?: string;
-      chunkBytes?: number;
-      sentChunks?: number;
-      sealed?: { wrappedKey: string; sealedMeta: string };
-    },
+    op: UploadOp,
     snapshot: SyncSnapshot,
     payload: Uint8Array,
     begin: () => Promise<{ uploadId: string; chunkBytes: number }>,
@@ -1307,7 +1305,7 @@ export class SyncEngine {
       } catch (cause) {
         if (attempt > 0 || !(cause instanceof ApiFailure) || cause.code !== 'NOT_FOUND')
           throw cause;
-        Object.assign(op, this.fromTheStart());
+        this.startOver(op, snapshot);
         await this.saveState(snapshot);
         // Begun before encryption was turned on: the next pass sends it sealed.
         if (snapshot.e2ee && !op.sealed) return undefined;
@@ -1315,15 +1313,20 @@ export class SyncEngine {
     }
   }
 
-  /** What makes an upload begin again, under new operation IDs. */
-  private fromTheStart() {
-    return {
+  /**
+   * Makes an upload begin again, under new operation IDs. The server may have finished the one
+   * so far and forgotten it, but not its file, so deleting the item here is still sent.
+   */
+  private startOver(op: UploadOp, snapshot: SyncSnapshot) {
+    const mapping = snapshot.mappings.find((m) => m.globalId === op.globalId);
+    if (op.uploadId && mapping) mapping.wasInCloud = true;
+    Object.assign(op, {
       uploadId: undefined,
       chunkBytes: undefined,
       sentChunks: 0,
       opId: this.newId(),
       completeOpId: this.newId(),
-    };
+    } satisfies Partial<UploadOp>);
   }
 
   /**
