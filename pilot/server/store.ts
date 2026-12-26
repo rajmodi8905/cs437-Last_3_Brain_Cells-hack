@@ -171,9 +171,9 @@ export interface PilotStore {
   updatePairing(pairing: PairingRecord): Promise<void>;
   deletePairing(pairingId: string): Promise<void>;
   /**
-   * After an item was sealed in place: rewrites its earlier change-feed entries to `item` and
-   * drops the saved operation results and finished uploads that still describe it in plain
-   * text, except the upload `keepUploadId` that sealed it.
+   * After an item was sealed in place or deleted: rewrites its earlier change-feed entries to
+   * `item` and drops the saved operation results and finished uploads that still describe it,
+   * except the upload `keepUploadId` that sealed it (empty after a deletion).
    */
   forgetPlaintext(
     ownerKey: string,
@@ -268,3 +268,24 @@ export const publicItem = (item: AnyStoredItem): Change['item'] => {
   } = item;
   return visible;
 };
+
+/**
+ * Deletes an item for every device and returns what stays of it: its ID and revision, so that no
+ * device can bring it back, and for a readable item its kind. Its title, source and hash go, also
+ * from earlier changes and saved results. The caller deletes its objects once this has committed.
+ */
+export async function publishDeletion(
+  store: PilotStore,
+  ownerKey: string,
+  item: AnyStoredItem,
+  revision: number,
+  epoch: number,
+): Promise<AnyStoredItem> {
+  const gone = { globalId: item.globalId, revision, deleted: true, byteLength: 0 };
+  const tombstone: AnyStoredItem = isSealed(item)
+    ? gone
+    : { ...gone, kind: item.kind, title: '', mimeType: '', contentSha256: '', createdAt: 0 };
+  await store.publish(ownerKey, tombstone, epoch);
+  await store.forgetPlaintext(ownerKey, item.globalId, publicItem(tombstone), '');
+  return tombstone;
+}

@@ -30,6 +30,7 @@ import {
   VaultResetError,
   isSealed,
   publicItem,
+  publishDeletion,
   stagingKey,
   type AnyStoredItem,
   type ItemDescription,
@@ -179,6 +180,13 @@ export async function cleanUpPilot(options: {
   });
   for (const upload of abandoned)
     for (const n of upload.chunks) await options.objects.delete(stagingKey(upload.uploadId, n));
+  // Parts that outlived their upload: the server stopped right after it finished, or the database
+  // was restored from an older backup and does not know it. Its row always comes before its parts.
+  const parts = Map.groupBy(await options.objects.list('staging/'), (key) => key.split('/')[1]);
+  for (const [uploadId, keys] of parts) {
+    const upload = await options.store.getUpload(uploadId);
+    if (!upload || upload.result) for (const key of keys) await options.objects.delete(key);
+  }
   return { abandonedUploads: abandoned.length };
 }
 
@@ -698,7 +706,7 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
     for (const key of [existing.objectKey, existing.indexObjectKey])
       if (key && key !== objectKey && key.startsWith(`${ownerKey}/`))
         await afterCommit(res, () => objects.delete(key));
-    for (const key of parts) await objects.delete(key);
+    for (const key of parts) await afterCommit(res, () => objects.delete(key));
     return published;
   }
 
@@ -1194,7 +1202,8 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
         let length = 0;
         for (const key of parts) {
           const part = await objects.get(key);
-          if (!part) throw new ApiError('INVALID_INPUT', 'A chunk is missing; send it again.');
+          // The disk was put back to an earlier copy. The device then sends the file again.
+          if (!part) throw new ApiError('NOT_FOUND', 'A part of this upload is gone; start again.');
           hash.update(part);
           length += part.length;
         }
@@ -1229,7 +1238,8 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
         await store.publish(session.ownerKey, item, epoch);
         const published = publicItem(item);
         await store.finishUpload(upload.uploadId, published);
-        for (const key of parts) await objects.delete(key);
+        // The parts stay until the item is safe: if the commit fails, a retry still needs them.
+        for (const key of parts) await afterCommit(res, () => objects.delete(key));
         return { status: 200, body: { item: published } };
       });
       return send(res, result.status, result.body);
@@ -1240,8 +1250,18 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
       const body = await readJson(req);
       const opId = opIdOf(body);
       const epoch = await requireEpoch(session.ownerKey, body);
+      const globalId = match[1];
+      // By folder, not by the item's row: a database restored from an older backup does not know
+      // items saved since, but their files are still there.
+      const removeFiles = async () => {
+        if (!UUID_V4.test(globalId)) return;
+        for (const key of await objects.list(`${session.ownerKey}/${epoch}/${globalId}/`))
+          await objects.delete(key);
+      };
       const result = await idempotent(session.ownerKey, opId, async () => {
-        const current = await findItem(session.ownerKey, match![1]);
+        const current = await findItem(session.ownerKey, globalId);
+        if (method === 'DELETE' && (!current || current.deleted))
+          await runAfterCommit([removeFiles]);
         if (!current) throw new ApiError('NOT_FOUND', 'Item not found.');
         const write = (
           method === 'DELETE'
@@ -1262,44 +1282,28 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
         }
         const revision = decision.nextRevision;
         let next: AnyStoredItem;
-        if (isSealed(current))
-          next =
-            write.type === 'delete'
-              ? // A sealed tombstone keeps nothing but identity: no wrapped key, no ciphertext.
-                { globalId: current.globalId, revision, deleted: true, byteLength: 0 }
-              : {
-                  ...current,
-                  revision,
-                  sealed: {
-                    ...current.sealed!,
-                    sealedMeta: body.sealedMeta as string,
-                    metaRevision: body.metaRevision as number,
-                  },
-                };
-        else
-          next =
-            write.type === 'delete'
-              ? {
-                  ...current,
-                  revision,
-                  deleted: true,
-                  objectKey: undefined,
-                  indexObjectKey: undefined,
-                  indexBytes: undefined,
-                  index: undefined,
-                }
-              : { ...current, revision, title: write.title };
-        await store.publish(session.ownerKey, next, epoch);
-        // Blobs go only after the tombstone has committed: if publishing or the commit fails,
-        // the item and its original stay readable everywhere, and a retried delete finishes
-        // the job.
-        if (write.type === 'delete') {
-          for (const key of [current.objectKey, current.indexObjectKey])
-            if (key?.startsWith(`${session.ownerKey}/`))
-              await afterCommit(res, () => objects.delete(key));
+        if (write.type === 'delete')
+          next = await publishDeletion(store, session.ownerKey, current, revision, epoch);
+        else {
+          next = isSealed(current)
+            ? {
+                ...current,
+                revision,
+                sealed: {
+                  ...current.sealed!,
+                  sealedMeta: body.sealedMeta as string,
+                  metaRevision: body.metaRevision as number,
+                },
+              }
+            : { ...current, revision, title: write.title };
+          await store.publish(session.ownerKey, next, epoch);
         }
         return { status: 200, body: { item: publicItem(next) } };
       });
+      // Blobs go only after the tombstone has committed: if publishing or the commit fails, the
+      // item and its original stay readable everywhere, and a retried delete finishes the job. So
+      // does a repeated one, whose first try may have stopped right after the commit.
+      if (method === 'DELETE') await afterCommit(res, removeFiles);
       return send(res, result.status, result.body);
     }
 

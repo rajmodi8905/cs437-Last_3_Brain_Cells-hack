@@ -19,10 +19,13 @@ export async function resetOwnerVault(
     if (later) await later(() => objects.delete(key));
     else await objects.delete(key);
   };
-  for (const item of removed) {
+  // Also what the database does not name: once it was restored from an older backup, the files of
+  // items saved since then are still there.
+  const keys = new Set(await objects.list(`${ownerKey}/`));
+  for (const item of removed)
     for (const key of [item.objectKey, item.indexObjectKey])
-      if (key?.startsWith(`${ownerKey}/`)) await remove(key);
-  }
+      if (key?.startsWith(`${ownerKey}/`)) keys.add(key);
+  for (const key of keys) await remove(key);
   for (const upload of abandoned)
     for (const n of upload.chunks) await remove(stagingKey(upload.uploadId, n));
   return epoch;
