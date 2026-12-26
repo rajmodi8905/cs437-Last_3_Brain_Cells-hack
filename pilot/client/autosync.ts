@@ -28,6 +28,8 @@ export interface AutoSyncView {
   hosting?: HostingInfo;
   /** The user arrived through the INSIIT link. */
   entry?: 'insiit';
+  /** Offer that user one tap to Google sign-in: not signed in, and not declined before. */
+  signInOffer?: boolean;
   /** The cloud item open in the viewer, and where in it. */
   opened?: { globalId: string; location?: SourceLocation };
   email?: string;
@@ -100,6 +102,7 @@ export function getAutoSync(services: AnyRecallServices) {
 }
 const LIBRARY_ID_KEY = 'pilot-library-id';
 const ACTIVATED_KEY = 'pilot-auto-sync-activated';
+const OFFER_DECLINED_KEY = 'pilot-sign-in-offer-declined';
 /** The account last signed in here, so its kept-offline items open without a network. */
 const LAST_ACCOUNT_KEY = 'pilot-last-account';
 /** Set until the server confirms sign-out; while set, the old session is never restored. */
@@ -156,8 +159,39 @@ export class AutoSyncController {
 
   /** Safe to call more than once; the first call does the work. */
   start() {
-    this.started ??= this.resumeActivated();
+    this.started ??= this.resumeActivated().then(() => this.offerSignIn());
     return this.started;
+  }
+
+  private async offerSignIn() {
+    if (this.view.entry !== 'insiit' || this.view.signOutPending) return;
+    if (await this.services.preferences.get<boolean>(OFFER_DECLINED_KEY)) return;
+    // A session lasts hours, so a student who uses Auto-sync often returns signed out.
+    if (this.view.status === 'local-only' || this.view.status === 'signed-out')
+      this.set({ signInOffer: true });
+  }
+
+  async declineSignInOffer() {
+    // Saved before it disappears, so leaving at once does not lose the choice.
+    await this.services.preferences.set(OFFER_DECLINED_KEY, true).catch(() => {
+      /* Not remembered; the offer can return on a later visit. */
+    });
+    this.set({ signInOffer: false });
+  }
+
+  /**
+   * The offer's one tap is the explicit choice to contact the service (P01), then goes on to
+   * Google. False when that leads nowhere: no Google sign-in on this server, a service that
+   * cannot be reached, or a session that turned out to be valid.
+   */
+  async acceptSignInOffer(go?: (url: string) => void) {
+    await this.activate();
+    if (this.view.status === 'signed-out' && this.view.googleReady) {
+      this.signInGoogle(go);
+      return true;
+    }
+    this.set({ signInOffer: false });
+    return false;
   }
 
   private async resumeActivated() {
@@ -289,7 +323,12 @@ export class AutoSyncController {
   async useLocalOnly() {
     await this.services.preferences.set(ACTIVATED_KEY, false);
     this.detach();
-    this.set({ status: 'local-only', error: undefined, signInResult: undefined });
+    this.set({
+      status: 'local-only',
+      error: undefined,
+      signInResult: undefined,
+      signInOffer: false,
+    });
   }
 
   /** Leaves for Google; the server finishes sign-in and brings the user back to Settings. */

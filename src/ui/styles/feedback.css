@@ -146,7 +146,7 @@
 .toast .icon-button:focus-visible {
   outline-color: var(--paper);
 }
-/* The one install offer after a save (Chromium only). */
+/* The one offer on the Library: signing in after INSIIT, or installing after a save. */
 .install-offer {
   flex-wrap: wrap;
 }

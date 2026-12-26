@@ -100,6 +100,12 @@ The wire format, states and limits referred to below are defined in [protocol.md
 
 **Test:** `npm run test:pilot:campus` runs the release image from `pilot/deploy/campus` behind nginx: it uploads an original, replaces the containers, takes the disk away, backs up and restores on a second server, comparing SHA-256 each time. `pilot/tests/files-*.test.ts` cover folder faults, settings, a full disk and PostgreSQL, and `pilot/tests/security-headers.test.ts` keeps the headers equal to the Azure proxy's. HTTPS and a real Google account are checked by hand on the server itself.
 
+### P17 — Sign in after opening from INSIIT
+
+**Statement:** A student who opens AnyRecall from the INSIIT app and is not signed in gets one button on the Library that goes straight to Google sign-in. Until they press it, nothing contacts the pilot API because of it, and Google is never contacted. INSIIT passes no identity, signing in uploads nothing by itself, and declining is remembered on that device.
+
+**Test:** In a browser, arrive with `?from=insiit`, assert that no pilot API request was made, press the button and assert that the next page is Google's with this site's callback; cancel there and return to Settings. Decline, arrive again and assert that the offer stays away. `pilot/tests/insiit-offer.test.ts` covers an expired session, a session that is still valid, an unreachable server and a server without Google sign-in.
+
 ## End-to-end encryption (opt-in)
 
 A student can turn on end-to-end encryption for their cloud library in Settings. [e2ee-design.md](e2ee-design.md) has the design, formats and threat model; the wire changes are in [protocol.md](protocol.md#end-to-end-encrypted-items-opt-in). Plain libraries keep the behaviour of P01 to P15 exactly.

@@ -14,6 +14,7 @@ import { useScreenChange } from './useScreenChange';
 import { useViewerHistory } from '../app/viewerHistory';
 import { getAutoSync } from '../../pilot/client/autosync';
 import { CloudViewer } from '../../pilot/ui/CloudViewer';
+import { SignInOffer } from '../../pilot/ui/SignInOffer';
 const Policy = lazy(() => import('./Policy').then((m) => ({ default: m.Policy })));
 export function App({ services }: { services: AnyRecallServices }) {
   const model = useAnyRecall(services);
@@ -40,7 +41,8 @@ export function App({ services }: { services: AnyRecallServices }) {
   }, [openLocal, services]);
   // Back, Escape and the close button close either viewer the same way (see viewerHistory).
   const cloud = getAutoSync(services);
-  const cloudOpen = !!useSyncExternalStore(cloud.subscribe, cloud.getView).opened;
+  const cloudView = useSyncExternalStore(cloud.subscribe, cloud.getView);
+  const cloudOpen = !!cloudView.opened;
   const closeViewers = useCallback(() => {
     setOpenLocal(undefined);
     getAutoSync(services).closeViewer();
@@ -82,6 +84,15 @@ export function App({ services }: { services: AnyRecallServices }) {
     install,
     declineInstall,
   } = model;
+  // One offer at a time, on the Library only and never beside another notice.
+  const offer =
+    screen !== 'library' || update || error
+      ? undefined
+      : cloudView.signInOffer
+        ? 'sign-in'
+        : installOffer
+          ? 'install'
+          : undefined;
   if (screen === 'home') return <Landing />;
   // The class drives the visual state; aria-current exposes the same state to assistive technology.
   const current = (id: string) =>
@@ -206,8 +217,8 @@ export function App({ services }: { services: AnyRecallServices }) {
               </button>
             </div>
           )}
-          {/* One offer, never beside another notice; on Library it takes the setup banner's place. */}
-          {installOffer && !update && !error && screen === 'library' && (
+          {offer === 'sign-in' && <SignInOffer services={services} />}
+          {offer === 'install' && (
             <div className="notice install-offer">
               <span>Install AnyRecall for quick access and so your library is kept</span>
               <span className="button-row">
@@ -220,7 +231,9 @@ export function App({ services }: { services: AnyRecallServices }) {
               </span>
             </div>
           )}
-          {(screen === 'library' || screen === 'search') && <LibrarySearchScreen model={model} />}
+          {(screen === 'library' || screen === 'search') && (
+            <LibrarySearchScreen model={model} offering={!!offer} />
+          )}
           {screen === 'add' && (
             <Add
               repository={repository}

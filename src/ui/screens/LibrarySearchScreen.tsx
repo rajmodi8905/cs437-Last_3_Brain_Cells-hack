@@ -4,7 +4,14 @@ import { kinds, kindLabels } from '../presentation';
 import { ItemRow } from '../ItemRow';
 import { CloudResultRow } from '../../../pilot/ui/CloudResultRow';
 import { SearchSetupCard } from '../SearchSetupCard';
-export function LibrarySearchScreen({ model }: { model: AnyRecallModel }) {
+export function LibrarySearchScreen({
+  model,
+  offering,
+}: {
+  model: AnyRecallModel;
+  /** App shows an offer in place of the setup banner, so the two never stack. */
+  offering: boolean;
+}) {
   const {
     screen,
     ready,
@@ -31,8 +38,6 @@ export function LibrarySearchScreen({ model }: { model: AnyRecallModel }) {
     model.setQuery(text);
     void model.runSearch(undefined, undefined, text);
   };
-  // App shows the install offer here instead of this banner, so the two never stack.
-  const offering = model.installOffer && !model.update && !model.error;
   return (
     <>
       <div className="page-heading">
