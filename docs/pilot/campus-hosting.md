@@ -209,6 +209,8 @@ sudo docker compose up -d --wait
 
 `backup restore` prints `Restored` when the database is filled. It then lists any original that is missing, which is normal for items deleted after the backup, and ends with an error code if there are any. Delete `postgres-old` once everything works, because it holds students' data.
 
+An hour after it starts, and then once a day, the app removes files that no item in its database needs any more. If you restored the wrong backup, stop the app before then.
+
 **On another server:**
 
 1. On the old server, run `sudo docker compose stop app`, then `backup now`. If that server is lost, use the copies on the other machine.
@@ -247,7 +249,7 @@ sudo docker compose build app
 ## Look after it
 
 - **Is it running?** `sudo docker compose ps` shows both containers as healthy.
-- **Logs:** `sudo docker compose logs --since 1h app`. They contain no titles, file names or addresses.
+- **Logs:** `sudo docker compose logs --since 1h app`. They contain no titles, file names or addresses. `Removed … files that no item needs any more` is normal.
 - **Disk space:** below 2 GB of free space the app refuses new files. Devices keep them and try again later. Nothing already stored is harmed, and students can still delete items.
 - **Security updates** for nginx, Docker and the system are yours. Node and PostgreSQL come with this repository, so update it too.
 
