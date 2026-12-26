@@ -88,7 +88,8 @@ it('[S17] cuts a link to what a note can hold and drops control characters', () 
 });
 
 it('[S17] fills in a note, leaves the address clean and saves only when asked', async () => {
-  const save = start(link('Robotics club', 'Meets on Tuesday at 6 pm.'));
+  // `from` is left for the entry reader, which removes it after noting where the visit came from.
+  const save = start(link('Robotics club', 'Meets on Tuesday at 6 pm.').replace('?', '?from=x&'));
   await waitFor(() => expect(note()).toBe('Meets on Tuesday at 6 pm.'));
   expect(title()).toBe('Robotics club');
   expect(window.location.hash).toBe('#/add');

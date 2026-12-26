@@ -1,0 +1,227 @@
+diff --git a/.env.example b/.env.example
+index 642d22e..c28eac1 100644
+--- a/.env.example
++++ b/.env.example
+@@ -34,3 +34,8 @@ EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID=
+ # Must be a PUBLIC token (starts with `pk.`) scoped to style/tile reads. A secret `sk.`
+ # token would be readable in the shipped APK and billable to your account.
+ EXPO_PUBLIC_MAPBOX_TOKEN=
++
++# AnyRecall site (https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack), no trailing
++# slash. Adds an AnyRecall tile on Home and "Save to AnyRecall" on announcements and events.
++# Leave blank to hide all of them.
++EXPO_PUBLIC_ANYRECALL_URL=
+diff --git a/README.md b/README.md
+index be08737..f401da0 100644
+--- a/README.md
++++ b/README.md
+@@ -84,6 +84,7 @@ Every environment-dependent constant lives in `.env`. Expo loads it automaticall
+ | `EXPO_PUBLIC_MESS_PORTAL_URL` | ✅ | Mess portal origin, scraped for the meal QR code. |
+ | `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` | ✅ | Google Sign-In OAuth **web** client ID. |
+ | `EXPO_PUBLIC_MAPBOX_TOKEN` | ➖ | Public `pk.*` Mapbox token. Blank ⇒ map screen shows a placeholder. |
++| `EXPO_PUBLIC_ANYRECALL_URL` | ➖ | AnyRecall site, no trailing slash. Blank ⇒ its tile and Save buttons are hidden. |
+ 
+ Three rules worth internalising:
+ 
+diff --git a/src/features/announcements/screens/AnnouncementsScreen.tsx b/src/features/announcements/screens/AnnouncementsScreen.tsx
+index b542b88..9a6120b 100644
+--- a/src/features/announcements/screens/AnnouncementsScreen.tsx
++++ b/src/features/announcements/screens/AnnouncementsScreen.tsx
+@@ -13,9 +13,10 @@ import { SafeAreaView } from 'react-native-safe-area-context';
+ import { Megaphone } from 'lucide-react-native';
+ 
+ import { useTheme } from '@/core/theme';
+-import { formatBackendDateTime } from '@/core/api/backendTime';
++import { formatBackendDate, formatBackendDateTime } from '@/core/api/backendTime';
+ import { resolveBackendAsset } from '@/core/api/apiClient';
+ import OfflineNotice from '@/shared/components/OfflineNotice';
++import SaveToAnyRecall from '@/shared/components/SaveToAnyRecall';
+ import { notificationService } from '../../notifications/services/notificationService';
+ import { useAnnouncements } from '../hooks/useAnnouncements';
+ 
+@@ -92,6 +93,14 @@ export default function AnnouncementsScreen() {
+                                     {!!formatBackendDateTime(announcement.added_on_timestamp) &&
+                                         ` · ${formatBackendDateTime(announcement.added_on_timestamp)}`}
+                                 </Text>
++
++                                <SaveToAnyRecall
++                                    title={announcement.title}
++                                    text={[
++                                        announcement.description,
++                                        `INSIIT announcement, ${formatBackendDate(announcement.added_on_timestamp)}`,
++                                    ].join('\n\n')}
++                                />
+                             </View>
+                         ))
+                     )}
+diff --git a/src/features/events/components/EventDetailModal.tsx b/src/features/events/components/EventDetailModal.tsx
+index 776580c..bb82551 100644
+--- a/src/features/events/components/EventDetailModal.tsx
++++ b/src/features/events/components/EventDetailModal.tsx
+@@ -9,6 +9,8 @@ import {
+ } from 'react-native';
+ import { Ionicons } from '@expo/vector-icons';
+ import { useTheme } from '@core/theme';
++import { formatBackendDate } from '@core/api/backendTime';
++import SaveToAnyRecall from '@shared/components/SaveToAnyRecall';
+ import SheetModal from '@shared/components/SheetModal';
+ import { Event } from '../services/searchTypes';
+ 
+@@ -84,6 +86,17 @@ const EventDetailModal = ({ visible, event, onClose, onToggleReminder, isReminde
+                         </TouchableOpacity>
+                     )}
+ 
++                    <SaveToAnyRecall
++                        title={event.title}
++                        text={[
++                            `Where: ${event.venue}\nWhen: ${formatBackendDate(event.startDateTime)}, ${event.time}`,
++                            event.description,
++                            'INSIIT event',
++                        ]
++                            .filter(Boolean)
++                            .join('\n\n')}
++                    />
++
+                     <View style={styles.divider} />
+ 
+                     <Text style={styles.descriptionTitle}>About Event</Text>
+diff --git a/src/features/home/components/ServicesGrid.tsx b/src/features/home/components/ServicesGrid.tsx
+index 09c2213..60139e8 100644
+--- a/src/features/home/components/ServicesGrid.tsx
++++ b/src/features/home/components/ServicesGrid.tsx
+@@ -1,9 +1,10 @@
+ import React from 'react';
+ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+ import { useNavigation } from '@react-navigation/native';
+-import { Store, Search, Share2, ShoppingCart } from 'lucide-react-native';
++import { LibraryBig, Store, Search, Share2, ShoppingCart } from 'lucide-react-native';
+ 
+ import { useTheme } from '@/core/theme';
++import { hasAnyRecall, openAnyRecall } from '@/utils/anyrecall';
+ 
+ interface ServiceItem {
+     id: string;
+@@ -13,6 +14,8 @@ interface ServiceItem {
+     color: string;
+     bgColor: string;
+     route?: string;
++    /** For a service outside this app, in place of `route`. */
++    onPress?: () => void;
+     badge?: string;
+ }
+ 
+@@ -60,6 +63,19 @@ const ServicesGrid = () => {
+             bgColor: '#EF4444',
+             route: 'BuySell',
+         },
++        ...(hasAnyRecall
++            ? [
++                  {
++                      id: 'anyrecall',
++                      title: 'AnyRecall',
++                      subtitle: 'Find your notes and files',
++                      icon: <LibraryBig size={28} color="#fff" strokeWidth={1.5} />,
++                      color: '#10B981',
++                      bgColor: '#10B981',
++                      onPress: openAnyRecall,
++                  },
++              ]
++            : []),
+     ];
+ 
+     const handlePress = (route?: string) => {
+@@ -77,7 +93,7 @@ const ServicesGrid = () => {
+                         key={service.id}
+                         style={styles.serviceCard}
+                         activeOpacity={0.85}
+-                        onPress={() => handlePress(service.route)}
++                        onPress={service.onPress ?? (() => handlePress(service.route))}
+                     >
+                         <View
+                             style={[
+diff --git a/src/shared/components/SaveToAnyRecall.tsx b/src/shared/components/SaveToAnyRecall.tsx
+new file mode 100644
+index 0000000..5872773
+--- /dev/null
++++ b/src/shared/components/SaveToAnyRecall.tsx
+@@ -0,0 +1,50 @@
++// src/shared/components/SaveToAnyRecall.tsx
++import React from 'react';
++import { StyleSheet, Text, TouchableOpacity } from 'react-native';
++import { BookmarkPlus } from 'lucide-react-native';
++
++import { useTheme } from '@core/theme';
++import { hasAnyRecall, saveToAnyRecall } from '@/utils/anyrecall';
++
++interface SaveToAnyRecallProps {
++    title: string;
++    text: string;
++}
++
++/** Renders nothing unless EXPO_PUBLIC_ANYRECALL_URL is set. */
++export default function SaveToAnyRecall({ title, text }: SaveToAnyRecallProps) {
++    const theme = useTheme();
++    const styles = getStyles(theme);
++
++    if (!hasAnyRecall) return null;
++
++    return (
++        <TouchableOpacity
++            style={styles.button}
++            activeOpacity={0.7}
++            onPress={() => saveToAnyRecall(title, text)}
++            accessibilityRole="button"
++            accessibilityLabel={`Save to AnyRecall: ${title}`}
++        >
++            <BookmarkPlus size={18} color={theme.colors.primary} />
++            <Text style={styles.label}>Save to AnyRecall</Text>
++        </TouchableOpacity>
++    );
++}
++
++const getStyles = ({ colors, spacing }: any) =>
++    StyleSheet.create({
++        button: {
++            flexDirection: 'row',
++            alignItems: 'center',
++            alignSelf: 'flex-start',
++            gap: spacing.sm,
++            minHeight: 44,
++            marginTop: spacing.xs,
++        },
++        label: {
++            fontSize: 14,
++            fontWeight: '600',
++            color: colors.primary,
++        },
++    });
+diff --git a/src/utils/anyrecall.ts b/src/utils/anyrecall.ts
+new file mode 100644
+index 0000000..2841350
+--- /dev/null
++++ b/src/utils/anyrecall.ts
+@@ -0,0 +1,24 @@
++// src/utils/anyrecall.ts
++//
++// AnyRecall is a separate campus web app where students keep their own files and notes and
++// search them by meaning. INSIIT only opens its links: no account, token or student detail
++// is passed.
++//
++// Optional, like EXPO_PUBLIC_MAPBOX_TOKEN: when EXPO_PUBLIC_ANYRECALL_URL is blank, the tile
++// and the Save buttons are not shown. Read as a static `process.env.X` so Expo inlines it.
++//
++// Everything goes after the `#`. Browsers never send that part, so the text reaches no server,
++// and an AnyRecall that is already open is not reloaded over a note the student is writing.
++import { openLink } from './linking';
++
++const SITE = (process.env.EXPO_PUBLIC_ANYRECALL_URL ?? '').trim().replace(/\/+$/, '');
++
++export const hasAnyRecall = SITE !== '';
++
++export const openAnyRecall = () => openLink(`${SITE}/#/library?from=insiit`);
++
++/** Opens AnyRecall with a note filled in; the student checks it there and saves it. */
++export const saveToAnyRecall = (title: string, text: string) =>
++    openLink(
++        `${SITE}/#/add?from=insiit&title=${encodeURIComponent(title)}&text=${encodeURIComponent(text)}`
++    );

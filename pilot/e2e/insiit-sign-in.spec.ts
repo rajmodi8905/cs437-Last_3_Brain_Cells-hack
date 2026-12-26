@@ -64,6 +64,24 @@ test('one tap after opening from INSIIT goes to Google, and nothing is contacted
   await expect(sync.getByRole('alert')).toHaveText('Sign-in was cancelled.');
 });
 
+test('an announcement saved from INSIIT lands in the library first, and signing in is offered after', async ({
+  page,
+}) => {
+  const calls = apiCalls(page);
+  const text = 'Meets on Tuesday at 6 pm & 7 pm.';
+  await page.goto(
+    `${site}/#/add?from=insiit&title=Robotics%20club&text=${encodeURIComponent(text)}`,
+  );
+  await page.getByRole('button', { name: 'Open my library' }).click();
+  await expect(page.getByRole('textbox', { name: 'Note' })).toHaveValue(text);
+  await expect(signIn(page)).toHaveCount(0);
+  await expect.poll(() => page.url()).toBe(`${site}/#/add`);
+  await page.getByRole('button', { name: 'Save locally' }).click();
+  await expect(page.getByRole('button', { name: /^Robotics club/ })).toBeVisible();
+  await expect(signIn(page)).toBeVisible();
+  expect(calls).toEqual([]);
+});
+
 test('declining the INSIIT offer is remembered and contacts nothing', async ({ page }) => {
   const calls = apiCalls(page);
   await arrive(page);

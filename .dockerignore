@@ -21,6 +21,7 @@
 !scripts/**
 !pilot/**
 !tests/**
+!docs/integration/**
 !docs/product/**
 !docs/pilot/**
 public/runtime/**

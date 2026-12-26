@@ -1264,6 +1264,11 @@
           "title": "[S17] keeps the text through the welcome dialog and a look at the policies, not longer"
         },
         {
+          "suite": "fast",
+          "file": "tests/app/insiit-patch.test.ts",
+          "title": "[S17] reads every link the INSIIT patch opens, and the patch shows nothing without a site"
+        },
+        {
           "suite": "browser",
           "file": "tests/e2e/save-link.spec.ts",
           "title": "[S17] a link from another app fills in a note, sends its text nowhere and saves only when asked"

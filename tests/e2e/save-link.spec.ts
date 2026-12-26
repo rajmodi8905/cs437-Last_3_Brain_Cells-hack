@@ -5,8 +5,9 @@ import { expect, test, type Page } from '@playwright/test';
 const title = 'रोबोटिक्स club – first meeting';
 const text =
   'नमस्ते & welcome?\nTuesday 6 pm, lab #4 + snacks (100% free)\n<img src=x onerror="document.title=1">';
+// As the INSIIT app builds it: everything after the #.
 const link = (withTitle: string, withText: string) =>
-  `/?from=insiit#/add?title=${encodeURIComponent(withTitle)}&text=${encodeURIComponent(withText)}`;
+  `/#/add?from=insiit&title=${encodeURIComponent(withTitle)}&text=${encodeURIComponent(withText)}`;
 const note = (page: Page) => page.getByRole('textbox', { name: 'Note' });
 
 /** The saved originals, read straight from the browser's database. */
@@ -41,6 +42,7 @@ test('[S17] a link from another app fills in a note, sends its text nowhere and 
   // A first visit: the welcome dialog comes first and the text waits behind it.
   await page.goto(link(title, text));
   await page.getByRole('button', { name: 'Open my library' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(note(page)).toHaveValue(text);
   await expect(page.getByRole('textbox', { name: /^Title/ })).toHaveValue(title);
   await expect(page.getByRole('status')).toContainText('This text came from a link.');
@@ -77,15 +79,14 @@ test('[S17] a link over a started note asks first, and the question fits a phone
   await note(page).fill('My own half-written note');
   await page.setViewportSize({ width: 390, height: 500 });
   await page.getByRole('button', { name: 'Save locally' }).scrollIntoViewIfNeeded();
-  // The link opens in the same tab, as an installed app does.
+  // The link opens where AnyRecall is already open, as it can with the installed app.
   const longTitle = 'A very long announcement title that has to wrap on a small phone screen';
-  await page.evaluate((hash) => {
-    location.hash = hash;
-  }, link(longTitle, 'Text from the link').split('#')[1]);
+  await page.goto(link(longTitle, 'Text from the link'));
   const question = page.getByRole('status').filter({ hasText: 'A link brought new text' });
   await expect(question).toContainText(longTitle);
   await expect(question.getByRole('button', { name: 'Use the new text' })).toBeInViewport();
   await expect(note(page)).toHaveValue('My own half-written note');
+  expect(page.url()).not.toContain('Text');
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
