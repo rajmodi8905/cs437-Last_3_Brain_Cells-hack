@@ -12,7 +12,7 @@ export const screenTitle = (screen: string) =>
   screen === 'home' ? 'AnyRecall' : `${TITLES[screen] ?? 'Page not found'} · AnyRecall`;
 
 /** Focuses the main heading, unless a dialog owns focus. Returns false while there is none. */
-function focusHeading() {
+export function focusHeading() {
   const heading = document.querySelector<HTMLElement>('#main h1');
   if (!heading) return false;
   if (document.querySelector('.modal')) return true;

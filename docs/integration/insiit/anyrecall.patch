@@ -197,7 +197,7 @@ index 0000000..5872773
 +    });
 diff --git a/src/utils/anyrecall.ts b/src/utils/anyrecall.ts
 new file mode 100644
-index 0000000..2841350
+index 0000000..2baeaca
 --- /dev/null
 +++ b/src/utils/anyrecall.ts
 @@ -0,0 +1,24 @@
@@ -210,8 +210,8 @@ index 0000000..2841350
 +// Optional, like EXPO_PUBLIC_MAPBOX_TOKEN: when EXPO_PUBLIC_ANYRECALL_URL is blank, the tile
 +// and the Save buttons are not shown. Read as a static `process.env.X` so Expo inlines it.
 +//
-+// Everything goes after the `#`. Browsers never send that part, so the text reaches no server,
-+// and an AnyRecall that is already open is not reloaded over a note the student is writing.
++// Everything goes after the `#`. Browsers do not send that part to the site, and an AnyRecall
++// that is already open is not reloaded: a note the student is writing there stays.
 +import { openLink } from './linking';
 +
 +const SITE = (process.env.EXPO_PUBLIC_ANYRECALL_URL ?? '').trim().replace(/\/+$/, '');

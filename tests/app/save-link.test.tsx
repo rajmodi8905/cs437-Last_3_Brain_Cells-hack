@@ -1,42 +1,53 @@
 // @vitest-environment jsdom
 // "Save to AnyRecall" links (SPEC S17): another app links to #/add?title=…&text=…, which fills
 // in a note. The student still saves it. tests/e2e/save-link.spec.ts checks the built app.
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { readSaveLink } from '../../src/app/saveLink';
 import type { AnyRecallServices } from '../../src/app/services';
 import type { LibraryItem, SaveInput } from '../../src/shared';
 import { App } from '../../src/ui/App';
 
-afterEach(cleanup);
+// jsdom has no scrolling; the app scrolls to the top of the form after a link takes its turn.
+beforeEach(() => void vi.spyOn(window, 'scrollTo').mockImplementation(() => {}));
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const link = (title: string, text: string) =>
   `#/add?title=${encodeURIComponent(title)}&text=${encodeURIComponent(text)}`;
 
-function start(hash: string, seenIntro = true) {
-  const save = vi.fn(async (input: SaveInput): Promise<LibraryItem> => ({
-    id: 'saved',
-    kind: 'note',
-    title: 'Saved',
-    mimeType: 'text/plain',
-    byteLength: 1,
-    contentSha256: 'fixture',
-    originalBlobId: input.kind,
-    createdAt: 1,
-    status: 'queued',
-    processingGeneration: 1,
-  }));
+const saved = (id: string): LibraryItem => ({
+  id,
+  kind: 'note',
+  title: 'Saved',
+  mimeType: 'text/plain',
+  byteLength: 1,
+  contentSha256: 'fixture',
+  originalBlobId: 'original',
+  createdAt: 1,
+  status: 'queued',
+  processingGeneration: 1,
+});
+function start(hash: string, { seenIntro = true, items = [] as LibraryItem[] } = {}) {
+  const save = vi.fn(async (_input: SaveInput): Promise<LibraryItem> => saved('saved'));
   const services = {
     initialize: vi.fn(async () => {}),
     subscribeLibrary: (next: (items: LibraryItem[]) => void) => {
-      next([]);
+      next(items);
       return () => {};
     },
     preferences: {
       get: async (key: string) => (key === 'intro-seen' ? seenIntro : undefined),
       set: vi.fn(async () => {}),
     },
-    library: { save, listItems: async () => [] },
+    library: {
+      save,
+      listItems: async () => items,
+      readOriginal: async () => new Blob(['kept']),
+      getOriginal: async () => new Blob(['kept']),
+    },
     engine: {
       ready: true,
       downloadBytes: 1000,
@@ -55,7 +66,23 @@ const go = (hash: string) =>
     window.location.hash = hash;
     window.dispatchEvent(new HashChangeEvent('hashchange'));
   });
+/** The app changed the address itself; jsdom reports that a moment later. */
+const follow = () => act(async () => void window.dispatchEvent(new HashChangeEvent('hashchange')));
 const note = () => screen.queryByRole<HTMLTextAreaElement>('textbox', { name: 'Note' })?.value;
+/** Starts a note of the student's own. */
+async function write(text: string) {
+  fireEvent.click(await screen.findByRole('tab', { name: 'Note' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Note' }), { target: { value: text } });
+}
+const saveLocally = () =>
+  fireEvent.submit(screen.getByRole('button', { name: 'Save locally' }).closest('form')!);
+const heading = () => screen.getByRole('heading', { name: 'Add to your library' });
+/** Presses a button as a keyboard does: it has focus first. */
+async function press(name: string) {
+  const button = await screen.findByRole('button', { name });
+  button.focus();
+  fireEvent.click(button);
+}
 const title = () => screen.getByRole<HTMLInputElement>('textbox', { name: /^Title/ }).value;
 
 it('[S17] reads a title and text exactly, and only from a save link', () => {
@@ -95,7 +122,7 @@ it('[S17] fills in a note, leaves the address clean and saves only when asked', 
   expect(window.location.hash).toBe('#/add');
   expect(screen.getByText(/came from a link/)).toBeTruthy();
   expect(save).not.toHaveBeenCalled();
-  fireEvent.submit(screen.getByRole('button', { name: 'Save locally' }).closest('form')!);
+  saveLocally();
   await waitFor(() =>
     expect(save).toHaveBeenCalledExactlyOnceWith({
       kind: 'note',
@@ -117,32 +144,126 @@ it('[S17] says when a long text was cut', async () => {
 
 it('[S17] asks before replacing what the student started', async () => {
   start('/add');
-  fireEvent.click(await screen.findByRole('tab', { name: 'Note' }));
-  const typed = { target: { value: 'My own half-written note' } };
-  fireEvent.change(screen.getByRole('textbox', { name: 'Note' }), typed);
+  await write('My own half-written note');
 
   await go(link('First link', 'First text'));
   expect(note()).toBe('My own half-written note');
-  fireEvent.click(await screen.findByRole('button', { name: 'Keep what I started' }));
+  await press('Keep what I started');
   expect(note()).toBe('My own half-written note');
   expect(screen.queryByRole('button', { name: 'Use the new text' })).toBeNull();
+  // The pressed button is gone; the keyboard goes on from the heading.
+  expect(document.activeElement).toBe(heading());
 
   await go(link('Second link', 'Second text'));
-  fireEvent.click(await screen.findByRole('button', { name: 'Use the new text' }));
+  await press('Use the new text');
   expect(note()).toBe('Second text');
   expect(title()).toBe('Second link');
   expect(window.location.hash).toBe('#/add');
+  expect(document.activeElement).toBe(heading());
+
+  // One message about links at a time: the notice waits until the question is answered.
+  expect(screen.getByText(/came from a link/)).toBeTruthy();
+  await go(link('Third link', 'Third text'));
+  expect(screen.queryByText(/came from a link/)).toBeNull();
+  await press('Keep what I started');
+  expect(note()).toBe('Second text');
+  expect(screen.getByText(/came from a link/)).toBeTruthy();
 });
 
-it('[S17] keeps the text through the welcome dialog and a look at the policies, not longer', async () => {
-  start(link('Fest', 'Amalthea starts on Friday.'), false);
-  fireEvent.click(await screen.findByRole('link', { name: 'Privacy Policy' }));
-  await waitFor(() => expect(window.location.hash).toBe('#/privacy'));
-  await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Note' })).toBeNull());
+it('[S17] keeps the files a student chose when a link opens', async () => {
+  start('/add');
+  const file = new File(['%PDF-1.4'], 'lab-manual.pdf', { type: 'application/pdf' });
+  fireEvent.change(await screen.findByLabelText('Choose files to save'), {
+    target: { files: [file] },
+  });
+  await go(link('Fest', 'Amalthea starts on Friday.'));
+  expect(await screen.findByRole('button', { name: 'Use the new text' })).toBeTruthy();
+  expect(screen.getByText('lab-manual.pdf')).toBeTruthy();
+  await press('Keep what I started');
+  expect(screen.getByText('lab-manual.pdf')).toBeTruthy();
+});
+
+it.each(['before', 'during'])(
+  '[S17] fills in the link next when it came %s the save of something else',
+  async (when) => {
+    const save = start('/add');
+    let finish = () => {};
+    save.mockImplementation(
+      () => new Promise((resolve) => (finish = () => resolve(saved('mine')))),
+    );
+    await write('My own note');
+    if (when === 'before') await go(link('Exam', 'Moved to 5 January.'));
+    saveLocally();
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    if (when === 'during') await go(link('Exam', 'Moved to 5 January.'));
+    await act(async () => finish());
+    await follow();
+    expect(save.mock.calls).toEqual([[{ kind: 'note', title: '', text: 'My own note' }]]);
+    // The student goes on with the link's text here; it is not saved for them.
+    expect(window.location.hash).toBe('#/add');
+    expect(note()).toBe('Moved to 5 January.');
+    expect(title()).toBe('Exam');
+    expect(screen.queryByRole('button', { name: 'Use the new text' })).toBeNull();
+    expect(
+      screen.getByText(/^What you started is saved\. This text came from a link/),
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(heading());
+    // The second click of a double click on Save locally does nothing.
+    const button = screen.getByRole('button', { name: 'Save locally' });
+    expect(fireEvent.click(button, { detail: 2 })).toBe(false);
+    expect(save).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('[S17] keeps what was started, and a waiting link, while another screen is open', async () => {
+  const save = start('/add');
+  await write('My half-written note');
+  // INSIIT's "Open AnyRecall" tile, while the note is being written.
+  await go('/library?from=insiit');
+  await waitFor(() => expect(note()).toBeUndefined());
   await go('/add');
-  await waitFor(() => expect(note()).toBe('Amalthea starts on Friday.'));
-  await go('/library');
+  expect(note()).toBe('My half-written note');
+
+  await go(link('Exam', 'Moved to 5 January.'));
+  await go('/settings');
+  await go('/add');
+  expect(note()).toBe('My half-written note');
+  await press('Use the new text');
+  await go('/settings');
+  await go('/add');
+  expect(note()).toBe('Moved to 5 January.');
+  expect(screen.getByText(/came from a link/)).toBeTruthy();
+
+  // Kept until it is saved, and only until then.
+  saveLocally();
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  await follow();
+  expect(window.location.hash).toBe('#/library');
   await go('/add');
   fireEvent.click(screen.getByRole('tab', { name: 'Note' }));
   expect(note()).toBe('');
+  expect(screen.queryByText(/came from a link/)).toBeNull();
+});
+
+it('[S17] shows the filled-in note when a saved original was open', async () => {
+  start('/library', { items: [{ ...saved('one'), title: 'Hostel form', status: 'ready' }] });
+  fireEvent.click(await screen.findByRole('button', { name: /^Hostel form/ }));
+  await waitFor(() => expect(document.querySelector('.preview-panel')).toBeTruthy());
+  await go(link('Exam', 'Moved to 5 January.'));
+  await waitFor(() => expect(document.querySelector('.preview-panel')).toBeNull());
+  expect(note()).toBe('Moved to 5 January.');
+});
+
+it('[S17] keeps the text through the welcome dialog and a look at the policies', async () => {
+  start(link('Fest', 'Amalthea starts on Friday.'), { seenIntro: false });
+  fireEvent.click(await screen.findByRole('link', { name: 'Privacy Policy' }));
+  await waitFor(() => expect(window.location.hash).toBe('#/privacy'));
+  await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Note' })).toBeNull());
+  fireEvent.click(await screen.findByRole('link', { name: 'Back to Add' }));
+  await waitFor(() => expect(note()).toBe('Amalthea starts on Friday.'));
+
+  // Opened from Settings, a policy leads back there.
+  await go('/settings');
+  await go('/terms');
+  expect(await screen.findByRole('link', { name: 'Back to Settings' })).toBeTruthy();
 });

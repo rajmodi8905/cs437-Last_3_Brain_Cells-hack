@@ -1,12 +1,18 @@
 import privacy from '../../docs/pilot/privacy-policy.md?raw';
 import terms from '../../docs/pilot/terms-and-conditions.md?raw';
 // Markdown is rendered as React text nodes. Imported HTML is never executed.
-export function Policy({ kind }: { kind: 'privacy' | 'terms' }) {
+export function Policy({
+  kind,
+  backToAdd = false,
+}: {
+  kind: 'privacy' | 'terms';
+  backToAdd?: boolean;
+}) {
   const content = kind === 'privacy' ? privacy : terms;
   return (
     <article className="policy">
-      <a className="text-link" href="#/settings">
-        Back to Settings
+      <a className="text-link" href={backToAdd ? '#/add' : '#/settings'}>
+        {backToAdd ? 'Back to Add' : 'Back to Settings'}
       </a>
       {content.split('\n').map((line, i) => {
         if (line.startsWith('# '))

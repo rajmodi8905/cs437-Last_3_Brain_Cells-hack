@@ -389,17 +389,18 @@ export function useAnyRecall(services: AnyRecallServices) {
     setFilter(kind);
     if (screen === 'search' && searched) void runSearch(undefined, { kind });
   };
-  const saved = (savedItems: LibraryItem[], warning?: string) => {
+  /** `stay`: something else is waiting on Add, so the Library does not open. */
+  const saved = (savedItems: LibraryItem[], warning?: string, stay = false) => {
     setFilter(undefined);
     setStatusFilter('');
-    // The warning belongs to the Library screen this save opens.
-    if (warning) fail(warning, 'library');
+    // The warning belongs to the screen this save leads to.
+    if (warning) fail(warning, stay ? 'add' : 'library');
     else setError('');
     notify(
       `${savedItems.length === 1 ? 'Saved locally' : `${savedItems.length} items saved locally`}. ${engine.ready ? 'Processing for search.' : 'Set up offline search when you are ready.'}`,
     );
     for (const value of savedItems) void engine.indexItem(value.id);
-    navigate('library');
+    if (!stay) navigate('library');
     setSavedThisSession(true);
     // Silent in Chromium; the Settings storage section shows the result.
     void keepLibrary()

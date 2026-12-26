@@ -1,9 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { ArrowUpRight, Search, ShieldCheck, WifiOff, X } from 'lucide-react';
 import type { AnyRecallServices } from '../app/services';
 import { useSaveLink } from '../app/saveLink';
 import { useAnyRecall } from '../app/useAnyRecall';
-import { Add } from './Add';
+import { Add, type AddDraft } from './Add';
 import { Viewer } from './Viewer';
 import { Dialogs } from './Dialogs';
 import { Landing } from './Landing';
@@ -20,7 +20,11 @@ export function App({ services }: { services: AnyRecallServices }) {
   const model = useAnyRecall(services);
   // Title, focus and scroll position follow the screen (see useScreenChange).
   useScreenChange(model.screen);
-  const saveLink = useSaveLink(model.screen);
+  const saveLink = useSaveLink();
+  const draft = useRef<AddDraft>(undefined);
+  // A policy leads back to where it was opened: Settings, or Add for a link's first-time visitor.
+  const cameFrom = useRef(model.screen);
+  if (!['privacy', 'terms'].includes(model.screen)) cameFrom.current = model.screen;
   // Pilot Auto-sync runs app-wide once signed in and opted in.
   useEffect(() => {
     void getAutoSync(services).start();
@@ -48,6 +52,10 @@ export function App({ services }: { services: AnyRecallServices }) {
     getAutoSync(services).closeViewer();
   }, [services, setOpenLocal]);
   useViewerHistory(!!openLocal || cloudOpen, closeViewers);
+  // On a phone the viewer covers the screen, and with it the note a link just filled in.
+  useEffect(() => {
+    if (saveLink.link) closeViewers();
+  }, [saveLink.link, closeViewers]);
   useEffect(() => {
     if (!cloudOpen) return;
     // The local viewer closes from the app's key handler; the cloud viewer closes here.
@@ -238,14 +246,16 @@ export function App({ services }: { services: AnyRecallServices }) {
             <Add
               repository={repository}
               capture={services.capture}
-              link={saveLink}
+              draft={draft}
+              link={saveLink.link}
+              onLinkDone={saveLink.done}
               onSaved={saved}
             />
           )}
           {screen === 'settings' && <SettingsScreen model={model} />}
           {(screen === 'privacy' || screen === 'terms') && (
             <Suspense fallback={<p>Opening document…</p>}>
-              <Policy kind={screen} />
+              <Policy kind={screen} backToAdd={cameFrom.current === 'add'} />
             </Suspense>
           )}
           {!['library', 'search', 'add', 'settings', 'privacy', 'terms'].includes(screen) && (

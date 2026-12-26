@@ -30,7 +30,7 @@ It changes only JavaScript, so it does not need a new native build.
 
 ## What INSIIT passes
 
-INSIIT opens an ordinary [save link](../save-link.md) in the phone's browser. It passes no account, sign-in token or student detail, and leaves out the email address of whoever posted the announcement. The text follows the `#`, which browsers never send to a server. The student checks the note in AnyRecall and saves it there.
+INSIIT opens an ordinary [save link](../save-link.md) in the phone's browser. It passes no account, sign-in token or student detail, and leaves out the email address of whoever posted the announcement. The text follows the `#`, a part of the address that browsers do not send to the site. The student checks the note in AnyRecall and saves it there.
 
 Signing in is AnyRecall's own Google sign-in. This is a link between two apps, not a shared login.
 

@@ -1261,12 +1261,67 @@
         {
           "suite": "fast",
           "file": "tests/app/save-link.test.tsx",
-          "title": "[S17] keeps the text through the welcome dialog and a look at the policies, not longer"
+          "title": "[S17] keeps the text through the welcome dialog and a look at the policies"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/save-link.test.tsx",
+          "title": "[S17] keeps the files a student chose when a link opens"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/save-link.test.tsx",
+          "title": "[S17] fills in the link next when it came before the save of something else"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/save-link.test.tsx",
+          "title": "[S17] fills in the link next when it came during the save of something else"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/save-link.test.tsx",
+          "title": "[S17] keeps what was started, and a waiting link, while another screen is open"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/save-link.test.tsx",
+          "title": "[S17] shows the filled-in note when a saved original was open"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/add-draft.test.tsx",
+          "title": "[S17] leaves only the unsaved files selected when a batch stops halfway"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/add-draft.test.tsx",
+          "title": "[S17] does not offer files again that are still being saved"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/add-draft.test.tsx",
+          "title": "[S17] keeps captured text tied to its page, and text from a link to none"
         },
         {
           "suite": "fast",
           "file": "tests/app/insiit-patch.test.ts",
           "title": "[S17] reads every link the INSIIT patch opens, and the patch shows nothing without a site"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/insiit-patch.test.ts",
+          "title": "[S17] shows the tile and Save buttons of the INSIIT patch only with a site"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/insiit-patch.test.ts",
+          "title": "[S17] passes on only what INSIIT shows of an announcement"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/insiit-patch.test.ts",
+          "title": "[S17] passes on only what INSIIT shows of an event"
         },
         {
           "suite": "browser",
@@ -1277,6 +1332,11 @@
           "suite": "browser",
           "file": "tests/e2e/save-link.spec.ts",
           "title": "[S17] a link over a started note asks first, and the question fits a phone"
+        },
+        {
+          "suite": "browser",
+          "file": "tests/e2e/save-link.spec.ts",
+          "title": "[S17] on a phone, a link shows its note over an open original, and a started note survives the INSIIT tile"
         }
       ],
       "remaining": []

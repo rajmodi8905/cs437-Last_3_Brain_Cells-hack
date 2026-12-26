@@ -3,7 +3,7 @@
 // Browsers send nothing after the #, so the text never reaches a server, and a link opened where
 // AnyRecall is already open does not reload it. A link only fills in a note; the student still
 // saves it with "Save locally".
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { LIMITS } from '../shared';
 
 export interface SaveLink {
@@ -38,12 +38,10 @@ export function readSaveLink(hash: string): SaveLink | undefined {
 }
 
 /**
- * The save link this visit opened with, or received while open. It is kept while the student is
- * on Add or looks at the policies (the welcome dialog links to them) and dropped on any other
- * screen, which is also where saving leads. Call this before anything else that rewrites the
- * address.
+ * The save link this visit opened with, or received while open, until `done`: Add has filled it
+ * in or the student refused it. Call this before anything else that rewrites the address.
  */
-export function useSaveLink(screen: string) {
+export function useSaveLink() {
   const [link, setLink] = useState<SaveLink>();
   useEffect(() => {
     const read = () => {
@@ -60,8 +58,6 @@ export function useSaveLink(screen: string) {
     window.addEventListener('hashchange', read);
     return () => window.removeEventListener('hashchange', read);
   }, []);
-  useEffect(() => {
-    if (!['add', 'privacy', 'terms'].includes(screen)) setLink(undefined);
-  }, [screen]);
-  return link;
+  const done = useCallback(() => setLink(undefined), []);
+  return { link, done };
 }

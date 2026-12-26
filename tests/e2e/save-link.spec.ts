@@ -108,3 +108,28 @@ test('[S17] a link over a started note asks first, and the question fits a phone
   if (process.env.SAVE_LINK_SHOTS)
     await page.screenshot({ path: `${process.env.SAVE_LINK_SHOTS}/filled-1440.png` });
 });
+
+test('[S17] on a phone, a link shows its note over an open original, and a started note survives the INSIIT tile', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.goto(link('Hostel form', 'Submit by Friday.'));
+  await page.getByRole('button', { name: 'Open my library' }).click();
+  await page.getByRole('button', { name: 'Save locally' }).click();
+  await page.getByRole('button', { name: /^Hostel form/ }).click();
+  await expect(page.locator('.preview-panel')).toBeVisible();
+
+  await page.goto(link('Exam', 'Moved to 5 January.'));
+  await expect(page.locator('.preview-panel')).toHaveCount(0);
+  await expect(note(page)).toHaveValue('Moved to 5 January.');
+  await note(page).fill('Moved to 5 January. Ask about the lab.');
+
+  // INSIIT's "Open AnyRecall" tile, then back to Add; and the browser's own Back.
+  await page.goto('/#/library?from=insiit');
+  await expect(page.getByRole('heading', { name: 'Your library' })).toBeVisible();
+  await page.goBack();
+  await expect(note(page)).toHaveValue('Moved to 5 January. Ask about the lab.');
+  await page.getByRole('link', { name: 'Library' }).last().click();
+  await page.getByRole('link', { name: 'Add' }).last().click();
+  await expect(note(page)).toHaveValue('Moved to 5 January. Ask about the lab.');
+});

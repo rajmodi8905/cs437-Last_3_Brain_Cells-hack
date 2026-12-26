@@ -17,6 +17,7 @@ import {
   type SkippedFile,
 } from '../app/folderFiles';
 import { bytes } from './hooks';
+import { focusHeading } from './useScreenChange';
 /** True when a paste belongs to a field the student is typing in. */
 const typingIn = (target: EventTarget | null) =>
   target instanceof Element &&
@@ -37,35 +38,60 @@ interface FolderNote {
   overLimit: number;
   truncated: boolean;
 }
+/** Folder summaries keep their number while they are kept in a draft. */
+let nextFolder = 0;
+/**
+ * What is on Add and not saved yet. The app holds it while it is open, so looking at another
+ * screen, or a link from another app that opens one, does not lose it.
+ */
+export interface AddDraft {
+  tab: 'file' | 'note' | 'webpage';
+  files: File[];
+  folderNotes: FolderNote[];
+  title: string;
+  text: string;
+  url: string;
+  /** The page `text` was captured from. Another address clears that text. */
+  captured?: { url: string; title: string };
+  captureNotice: string;
+  shareNotice: string;
+  linkNotice: string;
+}
 export function Add({
   repository,
   capture: { captureWebpage, extractHtml, extractPdfText, validateWebUrl },
+  draft,
   link,
+  onLinkDone,
   onSaved,
 }: {
   repository: Pick<LibraryRepository, 'save'>;
   capture: CaptureService;
-  /** The note a "Save to AnyRecall" link asks for. */
+  draft?: React.RefObject<AddDraft | undefined>;
+  /** The note a "Save to AnyRecall" link asks for, until it is used or refused. */
   link?: SaveLink;
-  onSaved: (items: LibraryItem[], warning?: string) => void;
+  onLinkDone?: () => void;
+  /** `stay`: a link's text is waiting here, so the student goes on with it after this save. */
+  onSaved: (items: LibraryItem[], warning?: string, stay?: boolean) => void;
 }) {
-  const [tab, setTab] = useState<'file' | 'note' | 'webpage'>('file');
-  const [files, setFiles] = useState<File[]>([]);
-  const [title, setTitle] = useState('');
-  const [text, setText] = useState('');
-  const [url, setUrl] = useState('');
+  const kept = draft?.current;
+  const [tab, setTab] = useState<AddDraft['tab']>(kept?.tab ?? 'file');
+  const [files, setFiles] = useState<File[]>(kept?.files ?? []);
+  const [title, setTitle] = useState(kept?.title ?? '');
+  const [text, setText] = useState(kept?.text ?? '');
+  const [url, setUrl] = useState(kept?.url ?? '');
   const [busy, setBusy] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [error, setError] = useState('');
-  const [captureNotice, setCaptureNotice] = useState('');
+  const [captureNotice, setCaptureNotice] = useState(kept?.captureNotice ?? '');
   const [drag, setDrag] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
-  const [folderNotes, setFolderNotes] = useState<FolderNote[]>([]);
-  const nextFolder = useRef(0);
+  const [folderNotes, setFolderNotes] = useState<FolderNote[]>(kept?.folderNotes ?? []);
   const [reading, setReading] = useState(false);
-  const lastCapture = useRef<{ url: string; title: string } | undefined>(undefined);
-  const [shareNotice, setShareNotice] = useState('');
+  const lastCapture = useRef(kept?.captured);
+  const [shareNotice, setShareNotice] = useState(kept?.shareNotice ?? '');
+  const [linkNotice, setLinkNotice] = useState(kept?.linkNotice ?? '');
   const fileList = useRef<HTMLUListElement>(null);
   const dropzone = useRef<HTMLButtonElement>(null);
   // After a remove, the file whose remove button should take focus (or the drop zone).
@@ -90,7 +116,8 @@ export function Add({
     const { ready, skipped, overLimit } = sortFolder(folderFiles);
     addFiles(ready);
     const note = { name, ready, skipped: [...unread, ...skipped], overLimit, truncated };
-    setFolderNotes((current) => [...current, { id: nextFolder.current++, ...note }]);
+    const id = nextFolder++;
+    setFolderNotes((current) => [...current, { id, ...note }]);
   };
   const removeFile = (index: number) => {
     focusAfterRemove.current = index;
@@ -180,19 +207,48 @@ export function Add({
   // A "Save to AnyRecall" link fills in a note. What the student has started is never replaced
   // without asking.
   const [offered, setOffered] = useState<SaveLink>();
+  const waiting = useRef<SaveLink>(undefined);
+  waiting.current = offered;
   const started = useRef(false);
   started.current = files.length > 0 || [title, text, url].some((value) => value.trim());
-  const fillFrom = (from: SaveLink) => {
+  useEffect(() => {
+    if (!draft) return;
+    // What is being saved right now is not unsaved too: coming back must not save it twice.
+    draft.current =
+      started.current && !busy
+        ? {
+            tab,
+            files,
+            folderNotes,
+            title,
+            text,
+            url,
+            captured: lastCapture.current,
+            captureNotice,
+            shareNotice,
+            linkNotice,
+          }
+        : undefined;
+  });
+  const linkDone = () => {
     setOffered(undefined);
+    onLinkDone?.();
+  };
+  const fillFrom = (from: SaveLink, before = '') => {
+    linkDone();
     setTab('note');
     setFiles([]);
     setFolderNotes([]);
     setTitle(from.title);
     setText(from.text);
     setUrl('');
+    // This text was not captured from a page, so typing an address does not clear it.
+    lastCapture.current = undefined;
+    setCaptureNotice('');
     setError('');
-    setShareNotice(
-      `This text came from a link. ${from.truncated ? 'Only its first 20,000 characters fit in a note. ' : ''}Check it, then save locally.`,
+    setShareNotice('');
+    setLinkNotice(
+      `${before}This text came from a link. ${from.truncated ? 'Only its first 20,000 characters fit in a note. ' : ''}Check it, then save locally.`,
     );
   };
   useEffect(() => {
@@ -264,12 +320,23 @@ export function Add({
       setText('');
       setTitle('');
       setUrl('');
-      onSaved(saved, skipped);
+      // A link that came while this was being written or saved gets its turn now.
+      const next = waiting.current;
+      onSaved(saved, skipped, !!next);
+      if (next) {
+        fillFrom(next, 'What you started is saved. ');
+        window.scrollTo(0, 0);
+        focusHeading();
+      }
     } catch (cause) {
       const remaining = valid.length - saved.length + invalid.length;
       const message = `${plainMessage(cause)}${saved.length ? ` Stopped at ${valid[saved.length]?.name ?? 'the next item'}. ${remaining} remaining file(s) were not saved.` : ''}`;
-      if (saved.length) onSaved(saved, message);
-      else setError(message);
+      if (saved.length) {
+        // The rest stay selected; what was saved is not offered again.
+        const done = new Set(valid.slice(0, saved.length));
+        setFiles((current) => current.filter((file) => !done.has(file)));
+        onSaved(saved, message);
+      } else setError(message);
     } finally {
       setBusy(false);
     }
@@ -339,15 +406,30 @@ export function Add({
                   className="button secondary"
                   type="button"
                   disabled={busy || capturing}
-                  onClick={() => fillFrom(offered)}
+                  onClick={() => {
+                    fillFrom(offered);
+                    focusHeading();
+                  }}
                 >
                   Use the new text
                 </button>
-                <button className="text-button" type="button" onClick={() => setOffered(undefined)}>
+                <button
+                  className="text-button"
+                  type="button"
+                  onClick={() => {
+                    linkDone();
+                    focusHeading();
+                  }}
+                >
                   Keep what I started
                 </button>
               </span>
             </div>
+          )}
+          {linkNotice && !offered && tab !== 'file' && (
+            <p className="notice" role="status">
+              {linkNotice}
+            </p>
           )}
           {tab === 'file' && (
             <>
@@ -625,7 +707,12 @@ export function Add({
           )}
           <div className="form-footer">
             <span className="small muted">Saved first. Processed locally.</span>
-            <button className="button primary" disabled={busy || capturing}>
+            <button
+              className="button primary"
+              disabled={busy || capturing}
+              // The second click of a double click must not save text a link has just filled in.
+              onClick={(e) => e.detail > 1 && e.preventDefault()}
+            >
               {busy ? <LoaderCircle className="spin" size={17} /> : <ArrowRight size={17} />}{' '}
               {busy ? 'Saving…' : 'Save locally'}
             </button>
