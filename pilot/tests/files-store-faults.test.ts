@@ -16,6 +16,8 @@ const disk = vi.hoisted(() => ({
   afterRename: undefined as (() => Promise<void>) | undefined,
   /** Runs once, right after a folder could not be removed because it is not empty. */
   folderStays: undefined as (() => Promise<void>) | undefined,
+  /** Runs once, right after a folder was read. */
+  afterRead: undefined as (() => Promise<void>) | undefined,
   /** What reached the disk, in order: `sync <path>` and `rename <path>`. */
   log: [] as string[],
 }));
@@ -43,7 +45,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
     disk.log.push(`rename ${String(to)}`);
     await once('afterRename');
   };
-  const once = async (moment: 'afterRename' | 'folderStays') => {
+  const once = async (moment: 'afterRename' | 'folderStays' | 'afterRead') => {
     const meanwhile = disk[moment];
     disk[moment] = undefined;
     await meanwhile?.();
@@ -53,7 +55,12 @@ vi.mock('node:fs/promises', async (importOriginal) => {
       await once('folderStays');
       throw cause;
     });
-  return { ...fs, open, rename, rmdir };
+  const readdir = async (...args: Parameters<typeof fs.readdir>) => {
+    const entries = await fs.readdir(...args);
+    await once('afterRead');
+    return entries;
+  };
+  return { ...fs, open, rename, rmdir, readdir };
 });
 
 let root: string;
@@ -68,6 +75,7 @@ afterEach(async () => {
   disk.beforeRename = undefined;
   disk.afterRename = undefined;
   disk.folderStays = undefined;
+  disk.afterRead = undefined;
   await rm(root, { recursive: true, force: true });
 });
 const text = (value: string) => new TextEncoder().encode(value);
@@ -127,6 +135,15 @@ describe('Two requests in one folder at the same moment', () => {
     expect(second).toBeDefined();
     await second;
     expect(await objects.isEmpty()).toBe(true);
+  });
+
+  it('lists the other files when a folder goes with its last one', async () => {
+    for (const key of ['u/1/a', 'u/2/b', 'u/3/c']) await objects.put(key, text('value'));
+    // The second folder that is read is `u`. Its folder `2` goes before that one is read.
+    disk.afterRead = async () => {
+      disk.afterRead = () => objects.delete('u/2/b');
+    };
+    expect((await objects.list('')).sort()).toEqual(['u/1/a', 'u/3/c']);
   });
 
   it('lets a save succeed when the file is deleted right after', async () => {

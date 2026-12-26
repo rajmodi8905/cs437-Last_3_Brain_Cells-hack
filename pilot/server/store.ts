@@ -159,6 +159,8 @@ export interface PilotStore {
   getItem(ownerKey: string, globalId: string): Promise<StoredItem | undefined>;
   /** Any item, plain or encrypted. */
   getAnyItem(ownerKey: string, globalId: string): Promise<AnyStoredItem | undefined>;
+  /** The account's epoch and all its items, deleted ones too; undefined if it has no library. */
+  library(ownerKey: string): Promise<{ epoch: number; items: AnyStoredItem[] } | undefined>;
   /** The vault's encryption settings for its current epoch, if encryption is on. */
   vaultE2ee(ownerKey: string): Promise<VaultE2eeSettings | undefined>;
   /**

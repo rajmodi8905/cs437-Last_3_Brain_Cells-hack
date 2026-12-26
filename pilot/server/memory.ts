@@ -94,6 +94,10 @@ export class MemoryPilotStore implements PilotStore {
   async getAnyItem(ownerKey: string, globalId: string) {
     return this.vaultOf(ownerKey).items.get(globalId);
   }
+  async library(ownerKey: string) {
+    const vault = this.vaults.get(ownerKey);
+    return vault && { epoch: vault.epoch, items: [...vault.items.values()] };
+  }
   async vaultE2ee(ownerKey: string) {
     const e2ee = this.vaultOf(ownerKey).e2ee;
     return e2ee && { ...e2ee };

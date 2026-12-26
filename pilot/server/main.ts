@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { cleanUpPilot, createPilotHandler } from './app';
 import { loadConfig } from './config';
 import { backUpWhenDue } from './backup';
+import { removeLeftOverFiles } from './left-over-files';
 import { MemoryObjectStore, MemoryPilotStore } from './memory';
 import { openObjectStores } from './open-stores';
 import { PostgresPilotStore } from './postgres';
@@ -235,6 +236,19 @@ const cleanUp = async () => {
 };
 void cleanUp();
 setInterval(cleanUp, 10 * 60_000).unref();
+
+// Once a day, files that were left although nothing needs them. The first time is an hour after the
+// start: until then, an operator who restored the wrong backup can stop the server.
+const removeLeftOvers = async () => {
+  try {
+    const removed = await removeLeftOverFiles({ store, objects });
+    if (removed) console.log(`Removed ${removed} files that no item needs any more.`);
+  } catch (cause) {
+    console.error('Looking for left-over files failed', cause);
+  }
+};
+setTimeout(removeLeftOvers, 3600_000).unref();
+setInterval(removeLeftOvers, 24 * 3600_000).unref();
 
 // Database backups on the configured schedule, keeping the newest few.
 if (storage.kind === 'durable' && stores && store instanceof PostgresPilotStore) {

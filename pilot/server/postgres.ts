@@ -501,6 +501,19 @@ export class PostgresPilotStore implements PilotStore {
     );
     return rows[0]?.data;
   }
+  async library(ownerKey: string) {
+    const vault = await this.database.query<{ epoch: number }>(
+      'SELECT epoch FROM vaults WHERE owner_key = $1',
+      [ownerKey],
+    );
+    if (!vault.rows[0]) return undefined;
+    const items = await this.database.query<{ data: AnyStoredItem }>(
+      'SELECT data FROM items WHERE owner_key = $1',
+      [ownerKey],
+    );
+    return { epoch: vault.rows[0].epoch, items: items.rows.map((row) => row.data) };
+  }
+
   async vaultE2ee(ownerKey: string) {
     const { rows } = await this.database.query<{ e2ee: VaultE2eeSettings | null }>(
       'SELECT e2ee FROM vaults WHERE owner_key = $1',

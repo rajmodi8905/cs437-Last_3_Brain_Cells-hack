@@ -220,7 +220,12 @@ export class FileObjectStore implements ObjectStore {
   async list(prefix: string) {
     const keys: string[] = [];
     const walk = async (folder: string, before: string) => {
-      for (const entry of await readdir(folder, { withFileTypes: true })) {
+      // A folder can go with its last file after its parent was read; the others are still there.
+      const entries = await readdir(folder, { withFileTypes: true }).catch((cause: unknown) => {
+        if (!isMissing(cause)) throw cause;
+        return [];
+      });
+      for (const entry of entries) {
         // Skips the marker, unfinished writes, and what the system keeps on a disk (lost+found).
         const part = decodeName(entry.name);
         if (part === undefined || !(before + part).startsWith(prefix)) continue;

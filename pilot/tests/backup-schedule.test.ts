@@ -42,6 +42,24 @@ it('is not held up by a backup from a time when the clock was wrong', async () =
   expect(await stored()).toEqual(['2027-12-26T09-30', '2026-12-26T09-30']);
 });
 
+it('replaces those dated in the future first, and not the one just made', async () => {
+  const { check, stored } = server();
+  // The clock was a year ahead for long enough to fill the folder.
+  for (const day of [365, 366, 367]) await check(day * 24);
+  // Now it is right again, and the server looks every ten minutes.
+  let made = 0;
+  const lookUntil = async (hours: number) => {
+    for (; minutes < hours * 60; minutes += 10) if (await check(minutes / 60)) made++;
+  };
+  let minutes = 0;
+  await lookUntil(24);
+  expect(made).toBe(1);
+  expect(await stored()).toEqual(['2027-12-28T09-30', '2027-12-27T09-30', '2026-12-26T09-30']);
+  await lookUntil(72);
+  expect(made).toBe(3);
+  expect(await stored()).toEqual(['2026-12-28T09-30', '2026-12-27T09-30', '2026-12-26T09-30']);
+});
+
 it('makes a new one when the last cannot be restored by this version, or is damaged', async () => {
   const { target, check } = server();
   await check(0);

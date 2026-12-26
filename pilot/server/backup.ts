@@ -103,9 +103,15 @@ async function lastUsableBackup(target: ObjectStore, now: number) {
   return manifest?.databaseVersion === DATABASE_VERSION ? madeAt(last) : undefined;
 }
 
-/** Deletes all but the newest `keep` backups; returns the deleted backups' data keys. */
-export async function pruneBackups(target: ObjectStore, keep: number) {
-  const old = (await listBackups(target)).slice(keep);
+/**
+ * Deletes all but the newest `keep` backups; returns the deleted backups' data keys. Those dated in
+ * the future are from while the clock was wrong, so they are older than the one just made and go
+ * first. As the newest, they would push out every new backup right after it was made.
+ */
+export async function pruneBackups(target: ObjectStore, keep: number, now = Date.now()) {
+  const keys = await listBackups(target);
+  const inFuture = (key: string) => madeAt(key) > now;
+  const old = [...keys.filter((key) => !inFuture(key)), ...keys.filter(inFuture)].slice(keep);
   for (const key of old) {
     await target.delete(manifestKey(key));
     await target.delete(key);
@@ -128,7 +134,7 @@ export async function backUpWhenDue(options: {
   const last = await lastUsableBackup(target, now());
   if (last !== undefined && now() - last < everyMs) return undefined;
   const { key } = await backupDatabase({ store, target, now });
-  return { key, removed: await pruneBackups(target, keep) };
+  return { key, removed: await pruneBackups(target, keep, now()) };
 }
 
 /**
