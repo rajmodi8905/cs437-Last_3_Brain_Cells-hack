@@ -704,6 +704,18 @@ export class PostgresPilotStore implements PilotStore {
     return { cursor: changes.at(-1)?.cursor ?? after, changes };
   }
 
+  /**
+   * When this database was made and when its PostgreSQL started. A backup is restored into a
+   * new database, and a copy of the disk can only be put back while PostgreSQL is stopped.
+   */
+  async history() {
+    const { rows } = await this.database.query<{ id: string }>(
+      `SELECT extract(epoch FROM applied_at) || '/' || extract(epoch FROM pg_postmaster_start_time())
+         AS id FROM schema_migrations WHERE version = 1`,
+    );
+    return rows[0].id;
+  }
+
   async cleanUp(cutoffs: CleanUpCutoffs) {
     return this.transaction(async (db) => {
       await db.query('DELETE FROM sessions WHERE expires_at <= $1', [cutoffs.now]);

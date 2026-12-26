@@ -151,9 +151,10 @@ export async function campusServer(image: string) {
         const headers = new Headers(init.headers);
         headers.set('origin', ORIGIN);
         headers.set('cookie', `recall_session=${cookie}`);
-        return fetch(input, { ...init, headers });
+        // The server gets another port each time it starts.
+        return fetch(String(input).replace(ORIGIN, site), { ...init, headers });
       };
-      const api = createApiClient({ base: `${site}/api/v1`, fetch: signed });
+      const api = createApiClient({ base: `${ORIGIN}/api/v1`, fetch: signed });
       const session = await api.restoreSession();
       if (!session) throw new Error('The session was not accepted.');
       const library = new MemoryLocalLibrary();

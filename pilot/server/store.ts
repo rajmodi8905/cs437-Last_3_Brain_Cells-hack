@@ -206,6 +206,11 @@ export interface PilotStore {
   publish(ownerKey: string, item: AnyStoredItem, epoch: number): Promise<Change>;
   changesAfter(ownerKey: string, after: number): Promise<{ cursor: number; changes: Change[] }>;
   /**
+   * An ID that changes whenever this data may have gone back to an earlier state, as after a
+   * backup was restored. Devices then compare their whole library with the server again.
+   */
+  history(): Promise<string>;
+  /**
    * Removes the account's cloud library: forgets its items, change feed, saved results,
    * unfinished uploads, encryption settings and pairings and moves to a new epoch. Returns the removed items and the abandoned
    * uploads' received chunks so their objects can be deleted.

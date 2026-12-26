@@ -1073,6 +1073,7 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
       // Every pass learns whether the library is encrypted before it sends anything.
       const e2ee = await store.vaultE2ee(session.ownerKey);
       return send(res, 200, {
+        history: await store.history(),
         ...(await store.changesAfter(session.ownerKey, after)),
         ...(e2ee ? { e2ee } : {}),
       });

@@ -103,6 +103,8 @@ export interface SyncSnapshot {
   included: boolean;
   epoch?: number;
   cursor: number;
+  /** The server history `cursor` and the revisions below belong to. */
+  history?: string;
   needsResync?: boolean;
   /** Sync paused on this device; nothing is sent or polled. */
   paused?: boolean;

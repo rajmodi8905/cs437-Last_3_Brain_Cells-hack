@@ -178,6 +178,27 @@ describe('P16 one campus server behind nginx', () => {
     expect(await readBack(server, cookie)).toEqual(saved);
   });
 
+  it('gets back from a device what an earlier copy of the disk lacks', async () => {
+    const session = await server.signIn('student-c');
+    const phone = await server.device(session);
+    const save = async (title: string) => {
+      phone.library.add({ kind: 'pdf', title, mimeType: 'application/pdf' }, Buffer.from(title));
+      expect(await phone.engine.runOnce()).toMatchObject({ uploaded: 1, failed: 0 });
+    };
+    await save('Saved before the copy');
+    await server.compose('down');
+    await server.asRoot('cp -a /server/data/postgres /server/data/earlier');
+    await server.start();
+    await save('Saved since');
+    await server.compose('down');
+    await server.asRoot('cd /server/data; rm -rf postgres; mv earlier postgres');
+    await server.start();
+    expect(await phone.engine.runOnce()).toMatchObject({ uploaded: 1, failed: 0 });
+    expect(await readBack(server, session)).toEqual(
+      ['Saved before the copy', 'Saved since'].map((title) => ({ title, sha256: sha256(title) })),
+    );
+  });
+
   it('moves to another server from a backup and a copy of the folders', async () => {
     const [, key] = /Stored (\S+)/.exec(await server.backup('now')) ?? [];
     expect(key).toMatch(/^database\//);

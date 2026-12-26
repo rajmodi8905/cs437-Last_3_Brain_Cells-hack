@@ -59,6 +59,13 @@ Every mutating request carries an `opId` (UUID v4). Repeating a request with the
 
 `GET /changes?epoch=E&after=C` returns changes in commit order with a `cursor`. Cursors are allocated inside the write transaction so a reader can never see a later commit before an earlier one. A client stores the cursor and applied changes atomically. If the cursor is older than the retained history or the epoch changed, the response is `RESYNC_REQUIRED` and the client fetches the full catalogue.
 
+Every page also has `history`, an ID of the server's database and its current run. PostgreSQL's changes when the database is restarted or restored, and the in-memory store's at each start. A cursor counts only within one `history`: after a restore from an older backup the same numbers can stand for other changes. So when `history` is not the one it stored, a client reads the feed again from the start and compares:
+
+- An item it saved that the feed does not have is uploaded again under the same `globalId`, and a missing index is published again.
+- A title it had already sent is sent again as a rename if the server has an older one, and a newer title on the server is taken over even under a revision the client knows.
+- An item it had deleted is listed again and left to the user. Copies kept offline stay on the device.
+- If nothing differs, it sends nothing.
+
 `GET /items/{globalId}/original` and `GET /items/{globalId}/index` stream the immutable object for the current revision, with HTTP range support for originals.
 
 ## Index bundle

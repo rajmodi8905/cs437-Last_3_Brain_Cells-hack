@@ -70,6 +70,8 @@ export interface ApiClient {
     epoch: number,
     after: number,
   ): Promise<{
+    /** Another value than before means the server may be back at an earlier state. */
+    history?: string;
     cursor: number;
     changes: { cursor: number; item: ChangeItem }[];
     /** Present when the library is end-to-end encrypted. */
