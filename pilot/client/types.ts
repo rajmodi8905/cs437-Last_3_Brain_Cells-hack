@@ -49,6 +49,11 @@ export interface Mapping {
   publishedIndex?: string;
   /** Index key this device cannot publish, such as one built by an older model. */
   skippedIndex?: string;
+  /**
+   * The item was in the cloud before the server went back to an older backup. Its files may still
+   * be there, so deleting it here is sent even if it is not uploaded again yet.
+   */
+  wasInCloud?: true;
 }
 
 /** A write saved before it is sent, so a retry reuses the same operation IDs. */

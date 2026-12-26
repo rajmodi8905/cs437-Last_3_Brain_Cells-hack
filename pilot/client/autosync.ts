@@ -629,11 +629,17 @@ export class AutoSyncController {
   async turnOnEncryption() {
     const engine = this.requireEngine();
     await this.onAccount(() => engine.turnOnEncryption());
-    await this.syncNow();
+    await this.nextPass();
   }
 
   async unlock(code: string) {
     await this.requireEngine().unlock(code);
+    await this.nextPass();
+  }
+
+  /** A pass that starts now: one still running began before what just changed. */
+  private async nextPass() {
+    await this.running;
     await this.syncNow();
   }
 
@@ -666,7 +672,7 @@ export class AutoSyncController {
   }
 
   private async afterPairing(progress: PairingProgress) {
-    if (progress.stage === 'done') await this.syncNow();
+    if (progress.stage === 'done') await this.nextPass();
     return progress;
   }
 

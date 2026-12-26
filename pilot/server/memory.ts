@@ -6,6 +6,7 @@ import {
   VaultResetError,
   isSealed,
   publicItem,
+  type AbandonedUpload,
   type AnyStoredItem,
   type Change,
   type CleanUpCutoffs,
@@ -179,7 +180,7 @@ export class MemoryPilotStore implements PilotStore {
       if (attempt.expiresAt <= cutoffs.now) this.attempts.delete(id);
     for (const [id, pairing] of this.pairings)
       if (pairing.expiresAt <= cutoffs.now) this.pairings.delete(id);
-    const abandoned: { uploadId: string; chunks: number[] }[] = [];
+    const abandoned: AbandonedUpload[] = [];
     for (const [id, upload] of this.uploads) {
       const old = upload.result
         ? upload.createdAt < cutoffs.finishedBefore
@@ -199,6 +200,16 @@ export class MemoryPilotStore implements PilotStore {
   }
   async getUpload(uploadId: string) {
     return this.uploads.get(uploadId);
+  }
+  async dropUploads(ownerKey: string, globalId: string) {
+    const dropped: AbandonedUpload[] = [];
+    for (const [id, upload] of this.uploads)
+      if (upload.ownerKey === ownerKey && upload.globalId === globalId && !upload.result) {
+        dropped.push({ uploadId: id, chunks: await this.receivedChunks(id) });
+        this.uploads.delete(id);
+        this.received.delete(id);
+      }
+    return dropped;
   }
   async recordChunk(uploadId: string, n: number) {
     let set = this.received.get(uploadId);
@@ -237,7 +248,7 @@ export class MemoryPilotStore implements PilotStore {
     vault.items.clear();
     vault.changes = [];
     vault.responses.clear();
-    const abandoned: { uploadId: string; chunks: number[] }[] = [];
+    const abandoned: AbandonedUpload[] = [];
     for (const [id, upload] of this.uploads)
       if (upload.ownerKey === ownerKey) {
         if (!upload.result) abandoned.push({ uploadId: id, chunks: await this.receivedChunks(id) });

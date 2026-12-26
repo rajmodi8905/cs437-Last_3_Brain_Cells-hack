@@ -95,6 +95,12 @@ export interface UploadRecord {
 
 export const stagingKey = (uploadId: string, n: number) => `staging/${uploadId}/${n}`;
 
+/** An upload that will not be finished, with the numbers of the chunks it had received. */
+export interface AbandonedUpload {
+  uploadId: string;
+  chunks: number[];
+}
+
 /** Thrown by `publish` when the account's cloud library was reset since the caller checked. */
 export class VaultResetError extends Error {
   constructor() {
@@ -193,6 +199,8 @@ export interface PilotStore {
   ): Promise<void>;
   createUpload(upload: UploadRecord): Promise<void>;
   getUpload(uploadId: string): Promise<UploadRecord | undefined>;
+  /** Forgets the unfinished uploads of one item; returns their chunks so they can be deleted. */
+  dropUploads(ownerKey: string, globalId: string): Promise<AbandonedUpload[]>;
   /** Notes that chunk `n` is stored; repeating it is harmless. */
   recordChunk(uploadId: string, n: number): Promise<void>;
   /** Received chunk numbers in ascending order. */
@@ -215,19 +223,15 @@ export interface PilotStore {
    * unfinished uploads, encryption settings and pairings and moves to a new epoch. Returns the removed items and the abandoned
    * uploads' received chunks so their objects can be deleted.
    */
-  resetVault(ownerKey: string): Promise<{
-    epoch: number;
-    removed: AnyStoredItem[];
-    abandoned: { uploadId: string; chunks: number[] }[];
-  }>;
+  resetVault(
+    ownerKey: string,
+  ): Promise<{ epoch: number; removed: AnyStoredItem[]; abandoned: AbandonedUpload[] }>;
   /**
    * Deletes sessions, sign-in attempts and pairings that expired by `now`, unfinished uploads begun before
    * `abandonedBefore`, finished uploads begun before `finishedBefore` and operation results
    * saved before `responsesBefore`. Returns the abandoned uploads' chunks to delete.
    */
-  cleanUp(
-    cutoffs: CleanUpCutoffs,
-  ): Promise<{ abandoned: { uploadId: string; chunks: number[] }[] }>;
+  cleanUp(cutoffs: CleanUpCutoffs): Promise<{ abandoned: AbandonedUpload[] }>;
 }
 
 export interface CleanUpCutoffs {

@@ -41,6 +41,7 @@ import {
   type PairingKeys,
   type SealedItemFields,
   type SealedMeta,
+  type VaultE2eeSettings,
   type VaultKeys,
 } from '../contract/e2ee';
 import { ApiFailure, isSessionChanged, type ApiClient, type ChangeItem } from './api';
@@ -133,6 +134,18 @@ const nothingIfGone = (cause: unknown) => {
   throw cause;
 };
 
+/** Encryption was turned on, here or on another device, while a pass was sending items readable. */
+class EncryptedMeanwhile extends Error {}
+
+/** Whether two listings show the same readable copy of an item. */
+const sameCopy = (one?: ChangeItem, other?: ChangeItem) =>
+  !!one &&
+  !one.deleted &&
+  !one.sealed &&
+  one.revision === other?.revision &&
+  one.title === other.title &&
+  one.contentSha256 === other.contentSha256;
+
 /** For a library at another epoch: nothing the server said about the old one holds for it. */
 function forgetListing(snapshot: SyncSnapshot) {
   Object.assign(snapshot, {
@@ -159,16 +172,18 @@ const lastOfEach = <T extends { item: ChangeItem }>(changes: T[]) => [
 ];
 
 /**
- * Fits what this device knows of an item to a restored server's copy of it. Returns true when
- * that copy holds a change this device has not seen.
+ * Fits what this device knows of an item to a restored server's copy of it (`before` is the copy
+ * that was listed last). Returns true when the new copy holds a change this device has not seen.
  */
-function compareAgain(mapping: Mapping, item: ChangeItem) {
+function compareAgain(mapping: Mapping, item: ChangeItem, before?: ChangeItem) {
   // The index the server has, which may not be the one this device published last.
   if (!item.sealed)
     mapping.publishedIndex =
       item.index &&
       `${item.contentSha256}|${item.index.searchMetadataDigest}|${item.index.indexVersion}`;
-  if (item.revision >= (mapping.syncedRevision ?? 0))
+  // Sealing a copy raises its revision but keeps its title, which is then one revision older.
+  const sealedSince = before && !before.sealed && item.sealed?.metaRevision === 1;
+  if (item.revision - (sealedSince ? 1 : 0) >= (mapping.syncedRevision ?? 0))
     return (
       item.revision !== mapping.syncedRevision ||
       item.title !== (mapping.state === 'conflict' ? mapping.remoteTitle : mapping.syncedTitle)
@@ -197,6 +212,8 @@ export class SyncEngine {
   private downloadRangeBytes: number;
   private paused?: boolean;
   private vaultSecret?: VaultSecretStore;
+  /** Encryption as this engine turned it on, for a pass that was running at the time. */
+  private turnedOn?: { epoch: number; settings: VaultE2eeSettings };
   /** Vault keys derived for the settings and epoch they were checked against. */
   private keyCache?: { vaultSalt: string; epoch: number; keys: VaultKeys };
   private pairing?: Pairing;
@@ -350,6 +367,8 @@ export class SyncEngine {
 
   private async saveState(snapshot: SyncSnapshot): Promise<void> {
     if (this.paused !== undefined) snapshot.paused = this.paused;
+    // The pass read its state before; without this it would forget that the library is encrypted.
+    if (this.turnedOn?.epoch === snapshot.epoch) snapshot.e2ee ??= this.turnedOn!.settings;
     await this.state.save(snapshot);
   }
 
@@ -373,6 +392,11 @@ export class SyncEngine {
     if (snapshot.libraryId !== this.libraryId) return { ...result, blocked: 'library-mismatch' };
 
     if (retryRefused) forgetRefusals(snapshot);
+    return this.pass(snapshot, result);
+  }
+
+  /** Plans, reads what changed and sends. Encryption turned on meanwhile makes it start over. */
+  private async pass(snapshot: SyncSnapshot, result: SyncResult): Promise<SyncResult> {
     await this.plan(snapshot, await this.library.listItems());
     if (this.paused) return { ...result, paused: true };
     await this.saveState(snapshot);
@@ -411,6 +435,11 @@ export class SyncEngine {
           // Progress already made (an upload's ID and chunks) is kept for when it is back.
           await this.saveState(snapshot);
           throw cause;
+        }
+        if (cause instanceof EncryptedMeanwhile) {
+          // What waits stays queued. It goes out sealed, once this device has read the settings.
+          await this.saveState(snapshot);
+          return this.pass(snapshot, result);
         }
         result.failed++;
         if (cause instanceof ApiFailure && cause.code === 'VAULT_RESET') {
@@ -495,30 +524,32 @@ export class SyncEngine {
     }
 
     for (const mapping of snapshot.mappings) {
-      if (localIds.has(mapping.localId)) continue;
-      if (
-        (mapping.state === 'synced' || mapping.state === 'conflict') &&
-        mapping.syncedRevision !== undefined &&
-        !hasOp(mapping.globalId, 'delete')
-      ) {
+      if (localIds.has(mapping.localId) || hasOp(mapping.globalId, 'delete')) continue;
+      const remove = (expectedRevision: number) => {
         this.dropOps(snapshot, mapping.globalId);
         snapshot.ops.push({
           kind: 'delete',
           opId: this.newId(),
           localId: mapping.localId,
           globalId: mapping.globalId,
-          expectedRevision: mapping.syncedRevision,
+          expectedRevision,
         });
-      } else if (mapping.state === 'pending') {
+      };
+      if (mapping.state === 'pending') {
         // Deleted locally before upload: drop it unless the server may already have it.
         const upload = snapshot.ops.find(
           (op) => op.kind === 'upload' && op.globalId === mapping.globalId,
         );
-        if (!upload || !('uploadId' in upload) || !upload.uploadId) {
+        if (upload && 'uploadId' in upload && upload.uploadId) continue;
+        if (mapping.wasInCloud) remove(1);
+        else {
           this.dropOps(snapshot, mapping.globalId);
           mapping.state = 'deleted';
         }
-      } else if (mapping.state === 'failed' && mapping.syncedRevision === undefined) {
+      } else if (mapping.state !== 'deleted' && mapping.syncedRevision !== undefined) {
+        // Also one whose new title was refused: the item itself is in the cloud.
+        remove(mapping.syncedRevision);
+      } else if (mapping.state === 'failed') {
         // Refused before, and now deleted here too: nothing of it is left to mention.
         mapping.state = 'deleted';
       }
@@ -584,15 +615,25 @@ export class SyncEngine {
         ...snapshot.e2ee!,
       });
     const local = new Map((await this.library.listItems()).map((item) => [item.id, item]));
+    /** Titles from here whose reply is still missing; the server may have taken them. */
+    const sentTitles = new Map<string, string>();
+    for (const op of snapshot.ops) if (op.kind === 'rename') sentTitles.set(op.globalId, op.title);
     if (restored) {
       // Everything but uploads is planned afresh from the comparison, in the next pass. The
       // server may know a part of an upload or nothing of it, so one it does not list starts
-      // over, sealed if the library is encrypted by now.
-      const listed = new Set(page.changes.map(({ item }) => item.globalId));
-      const uploads = snapshot.ops.filter((op) => op.kind === 'upload');
-      for (const op of uploads)
-        if (!listed.has(op.globalId)) Object.assign(op, this.fromTheStart(), { sealed: undefined });
-      snapshot.ops = uploads;
+      // over, sealed if the library is encrypted by now. Sealing an item in place goes on under
+      // the upload it has, with every part sent again: a second one would count twice.
+      const listed = new Map(page.changes.map(({ item }) => [item.globalId, item]));
+      snapshot.ops = snapshot.ops.filter((op) => {
+        const item = listed.get(op.globalId);
+        if (op.kind === 'upload') {
+          if (!item) Object.assign(op, this.fromTheStart(), { sealed: undefined });
+          return true;
+        }
+        if (op.kind !== 'reseal' || !sameCopy(item, snapshot.catalogue[op.globalId])) return false;
+        op.sentChunks = 0;
+        return true;
+      });
     }
     for (const change of restored ? lastOfEach(page.changes) : page.changes) {
       let item = change.item;
@@ -617,22 +658,39 @@ export class SyncEngine {
         }
         continue;
       }
+      const before = snapshot.catalogue[item.globalId];
       snapshot.catalogue[item.globalId] = item;
-      if (!mapping || mapping.state === 'pending' || mapping.state === 'deleted') continue;
+      if (!mapping || mapping.state === 'deleted') continue;
+      // This device's upload arrived, though the reply did not: nothing of it is left to send.
+      const arrived = mapping.state === 'pending';
+      if (arrived) {
+        this.dropOps(snapshot, item.globalId, 'upload');
+        Object.assign(mapping, {
+          state: 'synced',
+          // As its first revision it still has the title it was sent with.
+          syncedTitle: (item.revision === 1 && item.title) || mapping.syncedTitle,
+          syncedRevision: item.revision,
+        } satisfies Partial<Mapping>);
+        result.uploaded++;
+      }
       const isNew = restored
-        ? compareAgain(mapping, item)
+        ? compareAgain(mapping, item, before)
         : item.revision > (mapping.syncedRevision ?? 0);
-      if (!isNew) continue;
+      if (!isNew && !arrived) continue;
+      // A title that was refused before may be right for the item as it is now.
+      if (mapping.state === 'failed') mapping.state = 'synced';
       const localItem = local.get(mapping.localId);
       if (!localItem) continue; // A local delete is pending and will win.
       const remoteTitle = item.title ?? mapping.syncedTitle;
+      if (sentTitles.get(item.globalId) === remoteTitle) {
+        // This device's own rename. A title given here since then follows it, and is no conflict.
+        this.dropOps(snapshot, item.globalId, 'rename');
+        mapping.syncedTitle = remoteTitle;
+      }
       if (remoteTitle === mapping.syncedTitle && localItem.title !== remoteTitle) {
         // The other side kept the title and changed something else (it sealed the item): this
         // device's rename still stands, now against the new revision.
-        mapping.syncedRevision = item.revision;
-        for (const queued of snapshot.ops)
-          if (queued.kind === 'rename' && queued.globalId === item.globalId)
-            queued.expectedRevision = item.revision;
+        this.followRevision(snapshot, mapping, item.revision);
         continue;
       }
       if (localItem.title === mapping.syncedTitle || localItem.title === remoteTitle) {
@@ -669,6 +727,13 @@ export class SyncEngine {
     }
   }
 
+  /** The cloud copy has a new revision but the same title, so a rename from here still stands. */
+  private followRevision(snapshot: SyncSnapshot, mapping: Mapping, revision: number) {
+    mapping.syncedRevision = revision;
+    for (const op of snapshot.ops)
+      if (op.kind === 'rename' && op.globalId === mapping.globalId) op.expectedRevision = revision;
+  }
+
   /** Uploads this device's items that a restored server does not know, under the same IDs. */
   private async sendAgain(
     snapshot: SyncSnapshot,
@@ -683,9 +748,12 @@ export class SyncEngine {
     for (const mapping of snapshot.mappings) {
       const { localId, globalId, state } = mapping;
       const item = local.get(localId);
-      if (known.has(globalId) || !item || (state !== 'synced' && state !== 'conflict')) continue;
+      const wasInCloud =
+        state !== 'pending' && state !== 'deleted' && mapping.syncedRevision !== undefined;
+      if (known.has(globalId) || !item || !wasInCloud) continue;
       Object.assign(mapping, {
         state: 'pending',
+        wasInCloud,
         syncedTitle: item.title,
         syncedRevision: undefined,
         remoteTitle: undefined,
@@ -705,6 +773,7 @@ export class SyncEngine {
   private async send(op: PendingOp, snapshot: SyncSnapshot, result: SyncResult) {
     const mapping = snapshot.mappings.find((m) => m.globalId === op.globalId);
     const epoch = snapshot.epoch!;
+    const wasReadable = !snapshot.e2ee;
     try {
       if (op.kind === 'upload') {
         const local = (await this.library.listItems()).find((item) => item.id === op.localId);
@@ -715,24 +784,27 @@ export class SyncEngine {
           if (op.uploadId && this.paused) return;
           const begun = op.uploadId ? await this.finishedUpload(op, epoch) : undefined;
           this.dropOps(snapshot, op.globalId);
-          if (!begun) {
+          if (!op.uploadId && !mapping?.wasInCloud) {
             if (mapping) mapping.state = 'deleted';
             return;
           }
-          const finished = await this.opened(begun, snapshot);
-          snapshot.catalogue[finished.globalId] = finished;
-          if (mapping)
-            Object.assign(mapping, {
-              state: 'synced',
-              syncedTitle: finished.title ?? mapping.syncedTitle,
-              syncedRevision: finished.revision,
-            });
+          if (begun) {
+            const finished = await this.opened(begun, snapshot);
+            snapshot.catalogue[finished.globalId] = finished;
+            if (mapping)
+              Object.assign(mapping, {
+                state: 'synced',
+                syncedTitle: finished.title ?? mapping.syncedTitle,
+                syncedRevision: finished.revision,
+              });
+          }
+          // Sent for an unfinished one too, so that the parts the server has of it go now.
           const remove: PendingOp = {
             kind: 'delete',
             opId: this.newId(),
             localId: op.localId,
             globalId: op.globalId,
-            expectedRevision: finished.revision,
+            expectedRevision: begun?.revision ?? 1,
           };
           snapshot.ops.push(remove);
           await this.saveState(snapshot);
@@ -833,6 +905,13 @@ export class SyncEngine {
       if (!(cause instanceof ApiFailure)) throw cause;
       // Neither says anything about this item: the operation stays queued as it is.
       if (cause.code === 'VAULT_RESET' || isSessionChanged(cause)) throw cause;
+      // An encrypted library takes nothing readable, so this says nothing about the item either.
+      if (
+        cause.code === 'INVALID_INPUT' &&
+        wasReadable &&
+        (await this.api.changes(epoch, snapshot.cursor)).e2ee
+      )
+        throw new EncryptedMeanwhile();
       if (cause.code === 'QUOTA_EXCEEDED' && op.kind === 'upload') {
         // Not the item's fault: keep it waiting until space is freed.
         result.quotaExceeded = true;
@@ -857,14 +936,18 @@ export class SyncEngine {
       }
       if ((cause.code === 'ITEM_DELETED' || cause.code === 'NOT_FOUND') && op.kind === 'delete') {
         delete snapshot.catalogue[op.globalId];
+        // An item whose upload never finished was not in the cloud yet.
+        if (mapping?.state !== 'pending') result.deleted++;
         if (mapping) mapping.state = 'deleted';
         this.removeOp(snapshot, op);
-        result.deleted++;
         return;
       }
+      // Deleted on another device since the pull. The next one brings that and removes it here
+      // too, together with what is queued for it.
+      if (cause.code === 'ITEM_DELETED') return;
       if (mapping && !isTransient(cause)) {
-        mapping.state = cause.code === 'ITEM_DELETED' ? 'deleted' : 'failed';
-        if (mapping.state === 'failed') result.refused = (result.refused ?? 0) + 1;
+        mapping.state = 'failed';
+        result.refused = (result.refused ?? 0) + 1;
         this.removeOp(snapshot, op);
       }
       throw cause;
@@ -1148,30 +1231,33 @@ export class SyncEngine {
    * before anything is sent, so a resumed upload seals exactly the same ciphertext again.
    */
   private async sealForUpload(
-    op: { globalId: string; sealed?: { wrappedKey: string; sealedMeta: string } },
+    op: Extract<PendingOp, { kind: 'upload' | 'reseal' }>,
     snapshot: SyncSnapshot,
     meta: SealedMeta,
     bytes: Uint8Array,
   ) {
     const keys = await this.requireKeys(snapshot);
     const epoch = snapshot.epoch!;
-    if (!op.sealed) {
-      const itemKey = await newItemKey();
-      op.sealed = {
-        wrappedKey: await wrapItemKey(keys, itemKey),
-        sealedMeta: await sealMeta(itemKey, meta, {
-          globalId: op.globalId,
-          epoch,
-          metaRevision: 1,
-        }),
-      };
+    // It no longer opens if a restored library was encrypted anew by another device.
+    let itemKey =
+      op.sealed && (await unwrapItemKey(keys, op.sealed.wrappedKey).catch(() => undefined));
+    if (!itemKey) {
+      itemKey = await newItemKey();
+      const sealedMeta = await sealMeta(itemKey, meta, {
+        globalId: op.globalId,
+        epoch,
+        metaRevision: 1,
+      });
+      // Under new operation IDs: by the ones so far, the server may have begun it readable.
+      Object.assign(op, this.fromTheStart(), {
+        sealed: { wrappedKey: await wrapItemKey(keys, itemKey), sealedMeta },
+      });
       await this.saveState(snapshot);
     }
-    const itemKey = await unwrapItemKey(keys, op.sealed.wrappedKey);
     const payload = await sealOriginal(itemKey, bytes, { globalId: op.globalId, epoch });
     const sealed: SealedItemFields = {
       enc: E2EE_FORMAT,
-      ...op.sealed,
+      ...op.sealed!,
       metaRevision: 1,
       cipherByteLength: payload.length,
       cipherSha256: await sha256Hex(payload),
@@ -1262,7 +1348,10 @@ export class SyncEngine {
     if (!candidates().length) return;
     snapshot.botItems = (await this.api.botItems()).globalIds;
     for (const item of candidates()) {
-      const mapping = snapshot.mappings.find((m) => m.globalId === item.globalId);
+      // One deleted here that a restored server lists again is like any other item in the cloud.
+      const mapping = snapshot.mappings.find(
+        (m) => m.globalId === item.globalId && m.state !== 'deleted',
+      );
       // Only a settled item: a pending rename or conflict here is sorted out first.
       if (mapping && mapping.state !== 'synced') continue;
       snapshot.ops.push({
@@ -1312,8 +1401,8 @@ export class SyncEngine {
       );
       if (!done) return;
       let item = await this.opened(done, snapshot);
-      if (mapping) {
-        mapping.syncedRevision = item.revision;
+      if (mapping && mapping.state !== 'deleted') {
+        this.followRevision(snapshot, mapping, item.revision);
         // Its plain index went with the plain item: this device publishes it again, sealed.
         delete mapping.publishedIndex;
       } else {
@@ -1505,6 +1594,7 @@ export class SyncEngine {
         await this.vaultSecret!.delete();
       throw cause;
     }
+    this.turnedOn = { epoch: at, settings };
     const latest = await this.state.load();
     await this.state.save({ ...latest, epoch: latest.epoch ?? at, e2ee: settings });
     return encodeRecoveryCode(stored.secret);

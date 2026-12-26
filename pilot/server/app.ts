@@ -710,6 +710,12 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
     return published;
   }
 
+  /** Forgets an item's unfinished uploads; the parts that arrived go once that has committed. */
+  async function dropUploads(res: ServerResponse, ownerKey: string, globalId: string) {
+    for (const { uploadId, chunks } of await store.dropUploads(ownerKey, globalId))
+      for (const n of chunks) await afterCommit(res, () => objects.delete(stagingKey(uploadId, n)));
+  }
+
   /** The account's unexpired pairing; another account's, or an expired one, is not found. */
   async function ownPairing(session: Session, pairingId: string) {
     const pairing = await store.getPairing(pairingId);
@@ -1136,6 +1142,9 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
           await checkReseal(session.ownerKey, existing, declared.reseal.expectedRevision);
           replaced = existing.byteLength + (existing.indexBytes ?? 0);
         } else if (existing) throw new ApiError('INVALID_INPUT', 'This item already exists.');
+        // Only the device that saved an item uploads it, so an earlier try is one it gave up, for
+        // example after a restart. That one must not keep taking up the quota.
+        else await dropUploads(res, session.ownerKey, globalId);
         if (
           (await store.committedBytes(session.ownerKey)) - replaced + declared.byteLength >
           options.quotaBytes
@@ -1260,8 +1269,13 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
       };
       const result = await idempotent(session.ownerKey, opId, async () => {
         const current = await findItem(session.ownerKey, globalId);
-        if (method === 'DELETE' && (!current || current.deleted))
-          await runAfterCommit([removeFiles]);
+        if (method === 'DELETE') {
+          await dropUploads(res, session.ownerKey, globalId);
+          // Answered, not thrown: that would undo the line above and leave the files below.
+          if (!current) return { status: 404, body: errorBody('NOT_FOUND', 'Item not found.') };
+          if (current.deleted)
+            return { status: 410, body: errorBody('ITEM_DELETED', 'This item was deleted.') };
+        }
         if (!current) throw new ApiError('NOT_FOUND', 'Item not found.');
         const write = (
           method === 'DELETE'

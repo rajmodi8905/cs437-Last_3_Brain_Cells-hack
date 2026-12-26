@@ -179,6 +179,31 @@ describe('the app', () => {
     expect(app.getView()).toMatchObject({ syncedCount: 2, error: undefined });
   });
 
+  it.each([
+    ['an item begins', '/upload'],
+    ['the last item ends', '/complete'],
+  ])('E1 seals everything when encryption is turned on as %s', async (_, request) => {
+    const { app, save } = await openApp();
+    for (const title of ['Lab 1', 'Lab 2', 'Lab 3']) save(title);
+    const owner = `google:dev-${app.getView().email}`;
+    let turnedOn: Promise<unknown> | undefined;
+    let left = request === '/upload' ? 2 : 3;
+    before = async (line) => {
+      if (!line.endsWith(request) || --left) return;
+      await app.prepareEncryption();
+      turnedOn = app.turnOnEncryption();
+      await vi.waitFor(async () => expect(await server.store.vaultE2ee(owner)).toBeDefined());
+    };
+    await app.syncNow();
+    // What the button in Settings started; the student does nothing more.
+    await turnedOn;
+    expect(app.getView()).toMatchObject({ syncedCount: 3, refused: [], error: undefined });
+    const { changes } = await server.store.changesAfter(owner, 0);
+    const now = new Map(changes.map(({ item }) => [item.globalId, item]));
+    expect(now.size).toBe(3);
+    for (const item of now.values()) expect(item).toHaveProperty('sealed');
+  });
+
   it('shows that the sign-in ended instead of retrying for ever', async () => {
     const { app } = await openApp();
     await signOut(tab());

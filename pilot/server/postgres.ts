@@ -9,6 +9,7 @@ import {
   VaultResetError,
   isSealed,
   publicItem,
+  type AbandonedUpload,
   type AnyStoredItem,
   type Change,
   type CleanUpCutoffs,
@@ -500,7 +501,6 @@ export class PostgresPilotStore implements PilotStore {
     );
     return rows[0]?.data;
   }
-
   async vaultE2ee(ownerKey: string) {
     const { rows } = await this.database.query<{ e2ee: VaultE2eeSettings | null }>(
       'SELECT e2ee FROM vaults WHERE owner_key = $1',
@@ -653,6 +653,30 @@ export class PostgresPilotStore implements PilotStore {
       ...(row.result ? { result: row.result } : {}),
     };
   }
+  async dropUploads(ownerKey: string, globalId: string) {
+    return this.transaction(async (db) => {
+      const dropped = await this.unfinishedUploads(db, ownerKey, globalId);
+      await db.query('DELETE FROM uploads WHERE upload_id = ANY($1)', [
+        dropped.map((upload) => upload.uploadId),
+      ]);
+      return dropped;
+    });
+  }
+  /** The account's unfinished uploads, or only those of one item. */
+  private async unfinishedUploads(
+    db: Query,
+    ownerKey: string,
+    globalId?: string,
+  ): Promise<AbandonedUpload[]> {
+    const { rows } = await db.query<{ upload_id: string; chunks: number[] }>(
+      `SELECT u.upload_id, COALESCE(array_agg(c.n ORDER BY c.n) FILTER (WHERE c.n IS NOT NULL), '{}') AS chunks
+         FROM uploads u LEFT JOIN upload_chunks c ON c.upload_id = u.upload_id
+        WHERE u.owner_key = $1 AND u.result IS NULL AND ($2::text IS NULL OR u.global_id = $2)
+        GROUP BY u.upload_id ORDER BY u.upload_id`,
+      [ownerKey, globalId ?? null],
+    );
+    return rows.map((row) => ({ uploadId: row.upload_id, chunks: row.chunks }));
+  }
   async recordChunk(uploadId: string, n: number) {
     await this.database.query(
       'INSERT INTO upload_chunks (upload_id, n) VALUES ($1, $2) ON CONFLICT DO NOTHING',
@@ -762,18 +786,12 @@ export class PostgresPilotStore implements PilotStore {
       );
       await db.query('DELETE FROM changes WHERE owner_key = $1', [ownerKey]);
       await db.query('DELETE FROM responses WHERE owner_key = $1', [ownerKey]);
-      const open = await db.query<{ upload_id: string; chunks: number[] }>(
-        `SELECT u.upload_id, COALESCE(array_agg(c.n ORDER BY c.n) FILTER (WHERE c.n IS NOT NULL), '{}') AS chunks
-           FROM uploads u LEFT JOIN upload_chunks c ON c.upload_id = u.upload_id
-          WHERE u.owner_key = $1 AND u.result IS NULL
-          GROUP BY u.upload_id ORDER BY u.upload_id`,
-        [ownerKey],
-      );
+      const abandoned = await this.unfinishedUploads(db, ownerKey);
       await db.query('DELETE FROM uploads WHERE owner_key = $1', [ownerKey]);
       return {
         epoch,
         removed: removed.rows.map((row) => row.data).filter((item) => !item.deleted),
-        abandoned: open.rows.map((row) => ({ uploadId: row.upload_id, chunks: row.chunks })),
+        abandoned,
       };
     });
   }
