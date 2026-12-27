@@ -2,7 +2,7 @@
 
 How to run AnyRecall with Auto-sync on one Linux server, without a cloud account. It is written for whoever looks after the server, such as the team that runs INSIIT's.
 
-**Status, 26 December 2026:** no campus server runs this yet. `npm run test:pilot:campus` sets one up in Docker behind nginx and checks it end to end. HTTPS and a real Google sign-in can only be checked on the real server, in [step 7](#7-check-it).
+**Status, 27 December 2026:** no campus server runs this yet. The guide has been followed by hand on a clean Ubuntu 26.04, including an update, the loss of the server and a restore on a second one ([record](../verification/2026-12-27-campus-server.md)). `npm run test:pilot:campus` sets a server up in Docker behind nginx and checks it end to end. HTTPS and a real Google sign-in can only be checked on the real server, in [step 7](#7-check-it).
 
 ## What runs where
 
@@ -76,7 +76,8 @@ If the data goes on its own disk, mount that at `/srv/anyrecall` first.
 
 ```sh
 sudo install -d -m 700 /srv/anyrecall /srv/anyrecall/postgres
-sudo install -d -m 700 -o 1000 -g 1000 /srv/anyrecall/files /srv/anyrecall-backups
+sudo install -d -m 700 /srv/anyrecall/files /srv/anyrecall-backups
+sudo chown 1000:1000 /srv/anyrecall/files /srv/anyrecall-backups
 ```
 
 The app runs as user 1000. On its first start it puts a file named `.anyrecall-store` in `files` and in the backup folder. If that file is missing later, or the two folders are swapped, the app does not start, so a disk that is not mounted never looks like an empty library.
@@ -132,7 +133,7 @@ Certbot gets the certificate, adds it to the site and redirects `http://` to `ht
 sudo docker compose up -d --build --wait
 ```
 
-The first build takes several minutes. The command returns when both containers are healthy, and they start again by themselves after a reboot. If the app does not start, `sudo docker compose logs app` names the setting or folder that is wrong.
+The first build downloads several hundred megabytes. It takes several minutes, or more than half an hour on a slow connection. If it is interrupted, the same command goes on after the last finished step. The command returns when both containers are healthy, and they start again by themselves after a reboot. If the app does not start, `sudo docker compose logs app` names the setting or folder that is wrong.
 
 If the server is too small to build the image, build it on another computer, from the top folder of the code:
 
@@ -164,8 +165,10 @@ Then give INSIIT the address, so that its tile and "Save to AnyRecall" buttons a
 The app backs up its database at the first start, then once a day, and right after an update that changes the database. It keeps the newest 14 backups. This shell function runs the backup commands:
 
 ```sh
-backup() { sudo docker compose run --rm --no-deps app /app/server/backup.mjs "$@"; }
+backup() { sudo docker compose run --rm --no-deps app /app/server/backup.mjs "$@" < /dev/null; }
 ```
+
+Enter it again in every new shell, also on a new server. Without `< /dev/null`, Docker would swallow the commands that you paste or script after it.
 
 | Command                | What it does                                                               |
 | ---------------------- | -------------------------------------------------------------------------- |
@@ -180,16 +183,18 @@ These backups hold accounts and item details, not students' files. Copy both fol
 ssh BACKUP_HOST mkdir -p anyrecall/backups anyrecall/files
 ```
 
-Then copy every day:
+Then copy every day. The app's own backup can be a day old, so this makes a new one first:
 
 ```sh
-test -f /srv/anyrecall-backups/.anyrecall-store &&
+cd /opt/anyrecall/pilot/deploy/campus &&
+  docker compose run --rm --no-deps app /app/server/backup.mjs now < /dev/null &&
+  test -f /srv/anyrecall-backups/.anyrecall-store &&
   test -f /srv/anyrecall/files/.anyrecall-store &&
   rsync -a --delete /srv/anyrecall-backups/ BACKUP_HOST:anyrecall/backups/ &&
   rsync -a --delete /srv/anyrecall/files/ BACKUP_HOST:anyrecall/files/
 ```
 
-The first two lines stop the copy when a disk is not mounted; otherwise its empty folder would erase the good copy. The backups go first, so that every file they name is still there when the files are copied, unless a student has deleted it.
+The two `test` lines stop the copy when a disk is not mounted; otherwise its empty folder would erase the good copy. The backups go first, so that every file they name is still there when the files are copied, unless a student has deleted it.
 
 Whoever runs the other machine can read these copies, except in libraries with end-to-end encryption. If that machine keeps older versions of them, keep those for 14 days at most: the Privacy Policy promises that deleted content is gone from every copy after 28 days.
 
@@ -255,7 +260,30 @@ sudo docker compose build app
 
 ## How many students it can serve
 
-These are estimates from the limits in `.env`; no load test has been run. An open app makes one request every 15 seconds, and a campus network often looks like one address from outside. The settings allow 100 requests a second for each address, which is about 1,500 open devices, and 60 sign-ins a minute. Disk space usually runs out first: 100 students who fill their space need 20 GB.
+With the settings in `campus.env.example`, **1,500 devices with the app open** behind one internet address, which is how a campus network often looks from outside. Measured on 27 December 2026 on a laptop (Intel Core i7-13650HX, 20 threads; 12 GB of memory for Linux in WSL 2) that ran the server and the simulated devices together, without HTTPS. [All results](../verification/2026-12-27-campus-server.md).
+
+| Devices with the app open           | Requests a second | Median | 99 of 100 within | Refused or failed |
+| ----------------------------------- | ----------------- | ------ | ---------------- | ----------------- |
+| 1,500, one address                  | 100               | 3 ms   | 6 ms             | None              |
+| 1,750, one address                  | 117               | 3 ms   | 5 ms             | 14% refused       |
+| 16,000, limit for an address raised | 1,067             | 1 ms   | 62 ms            | None              |
+| 24,000, limit for an address raised | 1,600             | 2 ms   | 2.4 s            | 37% failed        |
+
+An open app makes one request every 15 seconds. So the limit for one address is reached long before the server is busy: at 1,500 devices each container used about an eighth of one processor core. If more devices than that share an address, raise `PILOT_REQUESTS_PER_SECOND` by 1 for every 15 of them. The default stays at 100 because it also holds back a single address that sends far too much.
+
+The busiest moment is when many students send their library for the first time. Each sent 20 files of 2 MB with their search indexes, and then opened all of them on a second device:
+
+| Students at the same moment | All files sent after | Highest memory of the app |
+| --------------------------- | -------------------- | ------------------------- |
+| 30                          | 24 seconds           | 176 MB                    |
+| 60                          | 56 seconds           | 200 MB                    |
+| 100                         | 2 minutes            | 268 MB                    |
+
+Nothing was refused or lost, also when a backup was made and the app restarted halfway. Over a real network, the students' own connections will usually be slower than this.
+
+Disk space usually runs out first: 100 students who fill their space need 20 GB. Sign-ins are limited to 60 a minute for one address; that was not measured, because it needs Google.
+
+To repeat this on a machine with Docker and Node 24, which takes about 25 minutes and 5 GB of disk after the image is built: `npm ci`, then `npm run load:campus`. Do not run it on a server that students use.
 
 ## Close it down
 
