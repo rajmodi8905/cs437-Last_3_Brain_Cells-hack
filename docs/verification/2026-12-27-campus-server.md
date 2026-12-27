@@ -1,6 +1,6 @@
 # Campus server set up by hand, lost, restored and measured, 27 December 2026
 
-Nakshatra's task ([issue 80](https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues/80)): follow the [campus guide](../pilot/campus-hosting.md) as an outsider would, lose the server and restore it, and measure how many students it can serve. The branch `test/campus-setup-and-load` starts from `3c2d479`, the head of PR 79.
+The task ([issue 80](https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues/80)): follow the [campus guide](../pilot/campus-hosting.md) as an outsider would, lose the server and restore it, and measure how many students it can serve. The branch `test/campus-setup-and-load` starts from `3c2d479`, the head of PR 79.
 
 **Result:** the server was set up, backed up, updated, lost and restored on a second machine with every original unchanged. The guide needed five corrections. With the example settings, one server served 1,500 devices with the app open behind one address, and 100 first syncs at the same moment. No defect was found in the server's code, which is unchanged.
 
@@ -98,6 +98,21 @@ With 60 students, `backup now` ran and the containers were restarted when a quar
 | 8.7 s                         | The server answers again | 353        |
 
 120 requests failed during the restart. The devices sent them again by themselves, all 1,200 files had arrived after 93 seconds, and none was lost.
+
+### Repeated on a second computer
+
+The same evening, on an Apple M4 with 10 cores and 16 GB of memory, of which Docker Desktop had 7 GB (macOS 27.2.1, Docker 29.8.0, Node 26.11.1):
+
+| Case                                                  | Result                                                                          |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------- |
+| 1,500 open apps, example settings                     | p99 at most 5 ms, nothing refused or failed                                     |
+| The same, with nginx as Ubuntu sets it up on one core | The same                                                                        |
+| First syncs of 30 students                            | All 600 files sent after 10 s, nothing refused, failed or lost                  |
+| The same, with a backup and a restart in between      | All files sent after 22 s, 30 requests failed and were sent again, nothing lost |
+
+Ubuntu's nginx allows 768 connections for each processor core, and an open app keeps its connection. On one core nginx closed idle connections to make room, and the apps connected again.
+
+At first the load test counted an error such as `401` as an answer. Now every error counts as failed, except a refusal, which has its own column. The repeat was measured this way. In a run before the change, every answer to an open app there was a `200`.
 
 ## What failed on the way
 

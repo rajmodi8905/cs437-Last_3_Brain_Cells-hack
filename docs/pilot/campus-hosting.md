@@ -269,7 +269,7 @@ With the settings in `campus.env.example`, **1,500 devices with the app open** b
 | 16,000, limit for an address raised | 1,067             | 1 ms   | 62 ms            | None              |
 | 24,000, limit for an address raised | 1,600             | 2 ms   | 2.4 s            | 37% failed        |
 
-An open app makes one request every 15 seconds. So the limit for one address is reached long before the server is busy: at 1,500 devices each container used about an eighth of one processor core. If more devices than that share an address, raise `PILOT_REQUESTS_PER_SECOND` by 1 for every 15 of them. The default stays at 100 because it also holds back a single address that sends far too much.
+An open app makes one request every 15 seconds. So the limit for one address is reached long before the server is busy: at 1,500 devices each container used about an eighth of one processor core. But 1,500 open apps use up the whole limit, and sending a file takes about four more requests. If more than 1,000 devices share an address, set `PILOT_REQUESTS_PER_SECOND` to a tenth of their number, which leaves a third of it for sending files. The default stays at 100 because it also holds back a single address that sends far too much.
 
 The busiest moment is when many students send their library for the first time. Each sent 20 files of 2 MB with their search indexes, and then opened all of them on a second device:
 

@@ -13,10 +13,13 @@ export class Answers {
   refused = 0;
   failed = 0;
 
-  /** `status` 0 is a request without an answer. A refusal (429) is not an answer time. */
+  /**
+   * `status` 0 is a request without an answer. A refusal (429) is not an answer time. Any other
+   * error counts as failed: a server that turns everyone away answers quickly too.
+   */
   add(status: number, milliseconds: number) {
     if (status === 429) this.refused++;
-    else if (status === 0 || status >= 500) this.failed++;
+    else if (status < 200 || status >= 400) this.failed++;
     else this.times.push(milliseconds);
   }
   summary() {
