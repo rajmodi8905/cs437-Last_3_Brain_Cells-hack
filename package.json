@@ -33,6 +33,7 @@
     "test:pilot": "vitest run --config pilot/vitest.config.ts",
     "test:pilot:storage": "node pilot/scripts/test-storage.mjs",
     "test:pilot:campus": "vitest run --config pilot/campus.config.ts",
+    "load:campus": "vitest run --config pilot/campus-load/vitest.config.ts",
     "pilot:server": "node pilot/scripts/build-server.mjs && node .cache/pilot-server/main.mjs",
     "pilot:whatsapp-local": "node pilot/scripts/whatsapp-local.mjs",
     "pilot:telegram-local": "node pilot/scripts/telegram-local.mjs",
