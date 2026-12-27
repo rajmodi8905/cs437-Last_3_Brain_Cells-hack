@@ -1,0 +1,489 @@
+{
+  "machine": {
+    "date": "2026-12-27T14:13:27.741Z",
+    "commit": "3c2d4796d6249dcc258abb7972bc03dd3dee9532 with changes",
+    "processor": "13th Gen Intel(R) Core(TM) i7-13650HX, 20 threads, x64",
+    "memoryGiB": 12,
+    "kernel": "6.18.58.1-microsoft-standard-WSL2",
+    "node": "v24.24.0",
+    "docker": "29.10.2",
+    "measuredMs": 60000
+  },
+  "results": {
+    "firstSyncs": [
+      {
+        "students": 30,
+        "files": 600,
+        "firstDoneSeconds": 24,
+        "lastDoneSeconds": 24,
+        "requests": 2490,
+        "medianMs": 247,
+        "p99Ms": 705,
+        "refused": 0,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 12,
+            "cpuMeanPercent": 71,
+            "cpuMaxPercent": 139,
+            "memoryMaxMiB": 176
+          },
+          "postgres": {
+            "samples": 12,
+            "cpuMeanPercent": 24,
+            "cpuMaxPercent": 39,
+            "memoryMaxMiB": 62
+          }
+        },
+        "disk": {
+          "filesMB": 1413,
+          "postgresMB": 52
+        },
+        "secondDevices": {
+          "seconds": 6,
+          "requests": 1260,
+          "medianMs": 76,
+          "p99Ms": 176,
+          "refused": 0,
+          "failed": 0
+        },
+        "lost": []
+      },
+      {
+        "students": 60,
+        "files": 1200,
+        "firstDoneSeconds": 55,
+        "lastDoneSeconds": 56,
+        "requests": 4980,
+        "medianMs": 647,
+        "p99Ms": 1212,
+        "refused": 0,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 28,
+            "cpuMeanPercent": 56,
+            "cpuMaxPercent": 131,
+            "memoryMaxMiB": 200
+          },
+          "postgres": {
+            "samples": 28,
+            "cpuMeanPercent": 21,
+            "cpuMaxPercent": 42,
+            "memoryMaxMiB": 69
+          }
+        },
+        "disk": {
+          "filesMB": 2827,
+          "postgresMB": 73
+        },
+        "secondDevices": {
+          "seconds": 11,
+          "requests": 2520,
+          "medianMs": 117,
+          "p99Ms": 357,
+          "refused": 0,
+          "failed": 0
+        },
+        "lost": []
+      },
+      {
+        "students": 100,
+        "files": 2000,
+        "firstDoneSeconds": 120,
+        "lastDoneSeconds": 122,
+        "requests": 8300,
+        "medianMs": 1500,
+        "p99Ms": 2487,
+        "refused": 0,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 60,
+            "cpuMeanPercent": 42,
+            "cpuMaxPercent": 62,
+            "memoryMaxMiB": 268
+          },
+          "postgres": {
+            "samples": 60,
+            "cpuMeanPercent": 16,
+            "cpuMaxPercent": 31,
+            "memoryMaxMiB": 75
+          }
+        },
+        "disk": {
+          "filesMB": 4711,
+          "postgresMB": 77
+        },
+        "secondDevices": {
+          "seconds": 18,
+          "requests": 4200,
+          "medianMs": 228,
+          "p99Ms": 666,
+          "refused": 0,
+          "failed": 0
+        },
+        "lost": []
+      },
+      {
+        "students": 60,
+        "files": 1200,
+        "firstDoneSeconds": 92,
+        "lastDoneSeconds": 93,
+        "requests": 5159,
+        "medianMs": 918,
+        "p99Ms": 1561,
+        "refused": 0,
+        "failed": 120,
+        "containers": {
+          "app": {
+            "samples": 47,
+            "cpuMeanPercent": 37,
+            "cpuMaxPercent": 76,
+            "memoryMaxMiB": 205
+          },
+          "postgres": {
+            "samples": 47,
+            "cpuMeanPercent": 13,
+            "cpuMaxPercent": 24,
+            "memoryMaxMiB": 69
+          }
+        },
+        "disk": {
+          "filesMB": 2835,
+          "postgresMB": 73
+        },
+        "secondDevices": {
+          "seconds": 11,
+          "requests": 2520,
+          "medianMs": 116,
+          "p99Ms": 356,
+          "refused": 0,
+          "failed": 0
+        },
+        "lost": [],
+        "trouble": [
+          "Backup database/2026-12-27T14-11-53Z.jsonl.gz after 1965 ms, 350 files sent",
+          "Containers restarted after 3653 ms, 353 files sent",
+          "Answers again after 8710 ms, 353 files sent"
+        ]
+      }
+    ],
+    "openAppsOneAddress": [
+      {
+        "devices": 250,
+        "perSecond": 17,
+        "requests": 1000,
+        "medianMs": 5,
+        "p99Ms": 9,
+        "refused": 0,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 29,
+            "cpuMeanPercent": 4,
+            "cpuMaxPercent": 17,
+            "memoryMaxMiB": 80
+          },
+          "postgres": {
+            "samples": 29,
+            "cpuMeanPercent": 3,
+            "cpuMaxPercent": 8,
+            "memoryMaxMiB": 43
+          }
+        },
+        "testDelayP99Ms": 11
+      },
+      {
+        "devices": 500,
+        "perSecond": 33,
+        "requests": 2000,
+        "medianMs": 4,
+        "p99Ms": 8,
+        "refused": 0,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 28,
+            "cpuMeanPercent": 7,
+            "cpuMaxPercent": 17,
+            "memoryMaxMiB": 85
+          },
+          "postgres": {
+            "samples": 28,
+            "cpuMeanPercent": 6,
+            "cpuMaxPercent": 9,
+            "memoryMaxMiB": 47
+          }
+        },
+        "testDelayP99Ms": 11
+      },
+      {
+        "devices": 1000,
+        "perSecond": 67,
+        "requests": 4000,
+        "medianMs": 4,
+        "p99Ms": 8,
+        "refused": 0,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 29,
+            "cpuMeanPercent": 11,
+            "cpuMaxPercent": 21,
+            "memoryMaxMiB": 85
+          },
+          "postgres": {
+            "samples": 29,
+            "cpuMeanPercent": 10,
+            "cpuMaxPercent": 15,
+            "memoryMaxMiB": 59
+          }
+        },
+        "testDelayP99Ms": 11
+      },
+      {
+        "devices": 1500,
+        "perSecond": 100,
+        "requests": 6000,
+        "medianMs": 3,
+        "p99Ms": 6,
+        "refused": 0,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 29,
+            "cpuMeanPercent": 12,
+            "cpuMaxPercent": 24,
+            "memoryMaxMiB": 86
+          },
+          "postgres": {
+            "samples": 29,
+            "cpuMeanPercent": 12,
+            "cpuMaxPercent": 16,
+            "memoryMaxMiB": 50
+          }
+        },
+        "testDelayP99Ms": 11
+      },
+      {
+        "devices": 1750,
+        "perSecond": 117,
+        "requests": 7000,
+        "medianMs": 3,
+        "p99Ms": 5,
+        "refused": 953,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 30,
+            "cpuMeanPercent": 12,
+            "cpuMaxPercent": 16,
+            "memoryMaxMiB": 86
+          },
+          "postgres": {
+            "samples": 30,
+            "cpuMeanPercent": 11,
+            "cpuMaxPercent": 15,
+            "memoryMaxMiB": 48
+          }
+        },
+        "testDelayP99Ms": 11
+      }
+    ],
+    "openAppsMachine": [
+      {
+        "devices": 1000,
+        "perSecond": 67,
+        "requests": 4000,
+        "medianMs": 3,
+        "p99Ms": 7,
+        "refused": 0,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 29,
+            "cpuMeanPercent": 10,
+            "cpuMaxPercent": 13,
+            "memoryMaxMiB": 74
+          },
+          "postgres": {
+            "samples": 29,
+            "cpuMeanPercent": 10,
+            "cpuMaxPercent": 17,
+            "memoryMaxMiB": 62
+          }
+        },
+        "testDelayP99Ms": 11
+      },
+      {
+        "devices": 2000,
+        "perSecond": 133,
+        "requests": 8000,
+        "medianMs": 3,
+        "p99Ms": 5,
+        "refused": 0,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 29,
+            "cpuMeanPercent": 15,
+            "cpuMaxPercent": 26,
+            "memoryMaxMiB": 80
+          },
+          "postgres": {
+            "samples": 29,
+            "cpuMeanPercent": 14,
+            "cpuMaxPercent": 18,
+            "memoryMaxMiB": 68
+          }
+        },
+        "testDelayP99Ms": 11
+      },
+      {
+        "devices": 4000,
+        "perSecond": 267,
+        "requests": 16000,
+        "medianMs": 2,
+        "p99Ms": 3,
+        "refused": 0,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 30,
+            "cpuMeanPercent": 16,
+            "cpuMaxPercent": 19,
+            "memoryMaxMiB": 82
+          },
+          "postgres": {
+            "samples": 30,
+            "cpuMeanPercent": 18,
+            "cpuMaxPercent": 22,
+            "memoryMaxMiB": 68
+          }
+        },
+        "testDelayP99Ms": 11
+      },
+      {
+        "devices": 6000,
+        "perSecond": 400,
+        "requests": 24000,
+        "medianMs": 2,
+        "p99Ms": 3,
+        "refused": 0,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 30,
+            "cpuMeanPercent": 24,
+            "cpuMaxPercent": 31,
+            "memoryMaxMiB": 82
+          },
+          "postgres": {
+            "samples": 30,
+            "cpuMeanPercent": 26,
+            "cpuMaxPercent": 30,
+            "memoryMaxMiB": 69
+          }
+        },
+        "testDelayP99Ms": 11
+      },
+      {
+        "devices": 8000,
+        "perSecond": 533,
+        "requests": 32000,
+        "medianMs": 2,
+        "p99Ms": 3,
+        "refused": 0,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 30,
+            "cpuMeanPercent": 28,
+            "cpuMaxPercent": 39,
+            "memoryMaxMiB": 85
+          },
+          "postgres": {
+            "samples": 30,
+            "cpuMeanPercent": 32,
+            "cpuMaxPercent": 41,
+            "memoryMaxMiB": 70
+          }
+        },
+        "testDelayP99Ms": 11
+      },
+      {
+        "devices": 12000,
+        "perSecond": 800,
+        "requests": 48000,
+        "medianMs": 2,
+        "p99Ms": 3,
+        "refused": 0,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 30,
+            "cpuMeanPercent": 39,
+            "cpuMaxPercent": 53,
+            "memoryMaxMiB": 85
+          },
+          "postgres": {
+            "samples": 30,
+            "cpuMeanPercent": 47,
+            "cpuMaxPercent": 59,
+            "memoryMaxMiB": 71
+          }
+        },
+        "testDelayP99Ms": 11
+      },
+      {
+        "devices": 16000,
+        "perSecond": 1067,
+        "requests": 64000,
+        "medianMs": 1,
+        "p99Ms": 62,
+        "refused": 0,
+        "failed": 0,
+        "containers": {
+          "app": {
+            "samples": 30,
+            "cpuMeanPercent": 44,
+            "cpuMaxPercent": 54,
+            "memoryMaxMiB": 87
+          },
+          "postgres": {
+            "samples": 30,
+            "cpuMeanPercent": 56,
+            "cpuMaxPercent": 62,
+            "memoryMaxMiB": 71
+          }
+        },
+        "testDelayP99Ms": 11
+      },
+      {
+        "devices": 24000,
+        "perSecond": 1600,
+        "requests": 96000,
+        "medianMs": 2,
+        "p99Ms": 2448,
+        "refused": 0,
+        "failed": 35040,
+        "containers": {
+          "app": {
+            "samples": 31,
+            "cpuMeanPercent": 43,
+            "cpuMaxPercent": 108,
+            "memoryMaxMiB": 165
+          },
+          "postgres": {
+            "samples": 31,
+            "cpuMeanPercent": 60,
+            "cpuMaxPercent": 147,
+            "memoryMaxMiB": 76
+          }
+        },
+        "testDelayP99Ms": 67
+      }
+    ]
+  }
+}

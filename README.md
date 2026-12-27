@@ -181,7 +181,7 @@ The command builds the test image, installs Chromium, downloads and verifies the
 - Pilot browser flows and real-model tests: cross-device retrieval, the engine host, and the bots' search and indexing replies.
 - Production artifact validation.
 
-One test is separate, because it starts containers of its own: `npm run test:pilot:campus` sets up the campus server. CI runs it too.
+One test is separate, because it starts containers of its own: `npm run test:pilot:campus` sets up the campus server. CI runs it too. How many students such a server can serve is measured by `npm run load:campus`, which takes about 25 minutes and is not part of CI.
 
 Failures exit nonzero; skipped or flaky suite results are rejected. Repeated runs reuse the model download cache. Reports, screenshots and earlier-run history go to the ignored **`test-evidence/docker/`**. The wrapper needs no host Node, browser installation or Docker socket. Stop its database and emulator afterward with `docker compose down`.
 

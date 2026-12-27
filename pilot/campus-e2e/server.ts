@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { createApiClient } from '../client/api';
 import { MemoryLocalLibrary, MemorySyncStateStore } from '../client/memory';
 import { SyncEngine } from '../client/sync';
+import type { LocalLibrary, RemoteIndexStore } from '../client/types';
 
 export const DOMAIN = 'recall.example.org';
 export const ORIGIN = `https://${DOMAIN}`;
@@ -45,8 +46,16 @@ export const sha256 = (bytes: Uint8Array | string) =>
 
 export type CampusServer = Awaited<ReturnType<typeof campusServer>>;
 
-export async function campusServer(image: string) {
-  const base = await realpath(await mkdtemp(join(tmpdir(), 'anyrecall-campus-')));
+/**
+ * Starts from the example settings; `settings` replaces some of them, as an operator would. The
+ * server's folders are made in `parent`.
+ */
+export async function campusServer(
+  image: string,
+  settings: Record<string, string> = {},
+  parent = tmpdir(),
+) {
+  const base = await realpath(await mkdtemp(join(parent, 'anyrecall-campus-')));
   const project = `anyrecall-campus-${randomUUID().slice(0, 8)}`;
   // The folders, as the runbook makes them: the app runs as user 1000.
   await asRoot(
@@ -75,6 +84,7 @@ export async function campusServer(image: string) {
     HOST_SECRETS_DIR: join(base, 'secrets'),
     // Any free port.
     HOST_PORT: '0',
+    ...settings,
   })) {
     const line = new RegExp(`^${name}=.*$`, 'm');
     if (!line.test(env)) throw new Error(`campus.env.example has no ${name}.`);
@@ -119,6 +129,8 @@ export async function campusServer(image: string) {
       }
     },
     site: () => site,
+    /** A container's name, for `docker stats`. */
+    container: (service: string) => `${project}-${service}-1`,
     fetch: (path: string, init?: RequestInit) => fetch(site + path, init),
     /** An operator command from the runbook. */
     backup: (...args: string[]) =>
@@ -145,23 +157,52 @@ export async function campusServer(image: string) {
       );
       return cookie;
     },
-    /** A device with the app's own sync client, signed in with that session. */
-    async device(cookie: string) {
+    /** Sessions for many students at once: student `i` (from 1) has the cookie `cookies[i - 1]`. */
+    async signInMany(prefix: string, count: number) {
+      const secret = randomBytes(32).toString('base64url');
+      const expires = Math.floor(Date.now() / 1000) + 6 * 3600;
+      await compose(
+        'exec',
+        '-T',
+        'postgres',
+        'psql',
+        '-U',
+        'pilot',
+        '-v',
+        'ON_ERROR_STOP=1',
+        '-c',
+        `INSERT INTO pilot.sessions (id, csrf, owner_key, email, expires_at)
+         SELECT encode(sha256(convert_to('${secret}-' || n, 'UTF8')), 'hex'), gen_random_uuid()::text,
+           'google:${prefix}-' || n, '${prefix}-' || n || '@iitgn.ac.in', ${expires}
+         FROM generate_series(1, ${count}) AS n`,
+      );
+      return Array.from({ length: count }, (_, i) => `${secret}-${i + 1}`);
+    },
+    /**
+     * A device with the app's own sync client, signed in with that session. A load test brings
+     * its own library, a place for search indexes and a `fetch` that measures.
+     */
+    async device<L extends LocalLibrary = MemoryLocalLibrary>(
+      cookie: string,
+      options: { library?: L; remoteIndex?: RemoteIndexStore; fetch?: typeof fetch } = {},
+    ) {
+      const send = options.fetch ?? fetch;
       const signed: typeof fetch = (input, init = {}) => {
         const headers = new Headers(init.headers);
         headers.set('origin', ORIGIN);
         headers.set('cookie', `recall_session=${cookie}`);
         // The server gets another port each time it starts.
-        return fetch(String(input).replace(ORIGIN, site), { ...init, headers });
+        return send(String(input).replace(ORIGIN, site), { ...init, headers });
       };
       const api = createApiClient({ base: `${ORIGIN}/api/v1`, fetch: signed });
       const session = await api.restoreSession();
       if (!session) throw new Error('The session was not accepted.');
-      const library = new MemoryLocalLibrary();
+      const library = options.library ?? (new MemoryLocalLibrary() as LocalLibrary as L);
       const engine = new SyncEngine({
         api,
         library,
         state: new MemorySyncStateStore(),
+        remoteIndex: options.remoteIndex,
         libraryId: randomUUID(),
       });
       await engine.include(session.vault.epoch);
