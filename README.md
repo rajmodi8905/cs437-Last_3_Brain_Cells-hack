@@ -181,23 +181,26 @@ The command builds the test image, installs Chromium, downloads and verifies the
 - Pilot browser flows and real-model tests: cross-device retrieval, the engine host, and the bots' search and indexing replies.
 - Production artifact validation.
 
+One test is separate, because it starts containers of its own: `npm run test:pilot:campus` sets up the campus server. CI runs it too.
+
 Failures exit nonzero; skipped or flaky suite results are rejected. Repeated runs reuse the model download cache. Reports, screenshots and earlier-run history go to the ignored **`test-evidence/docker/`**. The wrapper needs no host Node, browser installation or Docker socket. Stop its database and emulator afterward with `docker compose down`.
 
 **Native commands** (Node 24, `npm ci`, Playwright's Chromium, `npm run models:download`), with their latest results:
 
-| Command                                      | What it runs                                                                       |                                                    Result |
-| -------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------: |
-| `npm run check`, `npm run format:check`      | TypeScript, ESLint, product copy rules, specification registry, Prettier           |                                                      pass |
-| `npm run test:fast`                          | Root unit and component tests (Vitest)                                             |                                                205 passed |
-| `npm run build`, then `npm run test:browser` | Root Chromium tests of the production build                                        |                                                 66 passed |
-| `npm run test:acceptance`                    | Root acceptance with the real models                                               |                                                 12 passed |
-| `npm run test:pilot`                         | Pilot server, sync, Telegram and WhatsApp tests on memory stores                   | 511 passed, 30 skipped (they need PostgreSQL and Azurite) |
-| `npm run test:pilot:storage`                 | The same pilot tests on memory stores and on PostgreSQL and Azurite (needs Docker) |                                                720 passed |
-| `npm run test:pilot:e2e`                     | Pilot Chromium flows, including the Telegram and WhatsApp links                    |                                                 22 passed |
-| `npm run test:pilot:models`                  | Pilot tests with the real models (builds the engine host)                          |                                                  7 passed |
-| `node scripts/check-release.mjs dist /`      | Validates the built `dist/` as a release artifact                                  |                                                      pass |
+| Command                                      | What it runs                                                                                               |                                                    Result |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------: |
+| `npm run check`, `npm run format:check`      | TypeScript, ESLint, product copy rules, specification registry, Prettier                                   |                                                      pass |
+| `npm run test:fast`                          | Root unit and component tests (Vitest)                                                                     |                                                220 passed |
+| `npm run build`, then `npm run test:browser` | Root Chromium tests of the production build                                                                |                                                 70 passed |
+| `npm run test:acceptance`                    | Root acceptance with the real models                                                                       |                                                 12 passed |
+| `npm run test:pilot`                         | Pilot server, sync, Telegram and WhatsApp tests on memory stores                                           | 949 passed, 76 skipped (they need PostgreSQL and Azurite) |
+| `npm run test:pilot:storage`                 | The same pilot tests on memory stores and on PostgreSQL and Azurite (needs Docker)                         |                                              1,221 passed |
+| `npm run test:pilot:e2e`                     | Pilot Chromium flows, including the Telegram and WhatsApp links                                            |                                                 35 passed |
+| `npm run test:pilot:models`                  | Pilot tests with the real models (builds the engine host)                                                  |                                                  7 passed |
+| `npm run test:pilot:campus`                  | The [campus server](docs/pilot/campus-hosting.md) from first start to restore, behind nginx (needs Docker) |                                                  9 passed |
+| `node scripts/check-release.mjs dist /`      | Validates the built `dist/` as a release artifact                                                          |                                                      pass |
 
-The results are from a native run on 12 November 2026 on an Apple Silicon Mac with Node 26.11.1 (CI and the Docker image use Node 24), with no failures.
+The results are from a native run on 27 December 2026 on an Apple Silicon Mac with Node 26.11.1 (CI and the Docker image use Node 24), with no failures.
 
 `npm test` runs the fast, browser and acceptance suites in turn. The specification is [SPEC.md](SPEC.md), statements S1 to S17; [tests/spec/coverage.json](tests/spec/coverage.json) maps each statement to its tests, and `npm run spec:summary` reports S1 to S15 from the latest run. Earlier dated runs are in the [verification index](docs/verification/README.md), including the [8 November Docker checker run](docs/verification/2026-11-08-checker.md). Retrieval fixtures are consumed regression data, not a general accuracy estimate. Automated tests use development sign-in and stand-ins for Google, Telegram and Meta; results on real phones are the owner's reports in the [7 November phone check](docs/pilot/2026-11-07-phone-check.md) and the 12 November Telegram check above.
 
