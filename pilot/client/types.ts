@@ -126,6 +126,11 @@ export interface SyncSnapshot {
   botItems?: string[];
   /** Items that could not be sealed, by the revision tried; tried again once they change. */
   resealSkipped?: Record<string, number>;
+  /**
+   * New each time a sync saves this state. A sync that finds another one than it left ends: this
+   * state was begun anew meanwhile, or another tab synced at the same time.
+   */
+  stamp?: string;
 }
 
 export interface SyncStateStore {

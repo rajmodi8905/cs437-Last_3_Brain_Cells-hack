@@ -58,6 +58,21 @@ describe('P17 the sign-in offer after opening from INSIIT', () => {
     expect(network.mock.calls.map(([url]) => url)).toEqual(['/api/v1/config', '/api/v1/session']);
   });
 
+  it('leads back signed in, also when another tab chose Local only just before', async () => {
+    service('google');
+    const [controller, other] = [await visit(), await visit()];
+    const go = vi.fn();
+    vi.spyOn(controller, 'activate').mockImplementation(async () => {
+      await AutoSyncController.prototype.activate.call(controller);
+      await other.useLocalOnly();
+    });
+    expect(await controller.acceptSignInOffer(go)).toBe(true);
+    // Back from Google, which is a new page.
+    vi.mocked(fetch).mockRestore();
+    service('google', true);
+    expect((await visit('https://recall.test/#/settings')).getView().status).toBe('signed-in');
+  });
+
   it('is not made to a student who came another way', async () => {
     expect((await visit('https://recall.test/#/library')).getView().signInOffer).toBeFalsy();
     expect(

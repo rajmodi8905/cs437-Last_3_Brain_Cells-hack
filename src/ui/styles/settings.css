@@ -118,6 +118,12 @@
 .settings-switch span {
   min-width: 0;
 }
+.sync-signout-choice {
+  margin-bottom: 0;
+}
+.sync-signout-choice + .field-help {
+  margin: 0 0 18px 32px;
+}
 .setup-progress {
   margin: 18px 0;
 }

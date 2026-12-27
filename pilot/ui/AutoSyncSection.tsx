@@ -35,6 +35,21 @@ export function AutoSyncSection({
   const [exportStatus, setExportStatus] = useState('');
   const [confirming, setConfirming] = useState<string>();
   const [removeLocalCopies, setRemoveLocalCopies] = useState(false);
+  const [account, setAccount] = useState(view.email);
+  const [library, setLibrary] = useState(view.epoch);
+  // What was begun for one account, such as a removal to confirm, is not for the next one.
+  if (account !== view.email) {
+    setAccount(view.email);
+    setActionError('');
+    setExportStatus('');
+    setConfirming(undefined);
+    setRemoveLocalCopies(false);
+  }
+  // Nor is a removal for the library that follows one that was removed in another tab.
+  if (library !== view.epoch) {
+    setLibrary(view.epoch);
+    setConfirming(undefined);
+  }
   const section = useRef<HTMLElement>(null);
   useEffect(() => {
     void controller.start();
@@ -43,17 +58,21 @@ export function AutoSyncSection({
   useEffect(() => {
     if (view.signInResult) section.current?.scrollIntoView({ block: 'start' });
   }, [view.signInResult]);
-  const act = (work: () => Promise<unknown>) => async () => {
-    setBusy(true);
+  const attempt = async (work: () => Promise<unknown>) => {
     setActionError('');
     try {
       await work();
     } catch (cause) {
       setActionError(plainMessage(cause));
-    } finally {
-      setBusy(false);
     }
   };
+  const act = (work: () => Promise<unknown>) => async () => {
+    setBusy(true);
+    await attempt(work);
+    setBusy(false);
+  };
+  /** A sync can take long, and it can be paused or signed out of, so it holds nothing up. */
+  const sync = (work: () => Promise<unknown>) => () => void attempt(work);
   const signedIn = view.status === 'signed-in';
   const on = signedIn && view.included && !view.paused && !view.needsResync;
   const error = actionError || view.error;
@@ -61,6 +80,48 @@ export function AutoSyncSection({
     <button className="button secondary" disabled={busy} onClick={act(() => controller.activate())}>
       Try again
     </button>
+  );
+  const keptItems = view.cloudOnly.filter((item) => view.offlineIds.includes(item.globalId));
+  const keptOffline = keptItems.length > 0 && (
+    <>
+      <h3 id="kept-offline-title">Kept offline</h3>
+      <ul className="cloud-library" aria-labelledby="kept-offline-title">
+        {keptItems.map((item) => (
+          <li key={item.globalId}>
+            <div className="cloud-item-copy">
+              <strong className="cloud-item-title">{item.title}</strong>
+              <span className="item-meta">
+                {kindNames[item.kind ?? ''] ?? 'Item'} · {bytes(item.byteLength ?? 0)}
+              </span>
+            </div>
+            <div className="cloud-item-actions">
+              <button
+                className="button secondary"
+                aria-label={`Open ${item.title}`}
+                onClick={() => {
+                  enterViewer();
+                  controller.open(item.globalId);
+                }}
+              >
+                Open
+              </button>
+              <button
+                className="button secondary"
+                aria-label={`Download ${item.title}`}
+                disabled={busy}
+                onClick={act(async () => {
+                  const { blob, name } = await controller.download(item.globalId);
+                  downloadBlob(blob, name);
+                  notify('Download started. Check your downloads.');
+                })}
+              >
+                Download
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 
   return (
@@ -130,6 +191,7 @@ export function AutoSyncSection({
             Local only. Your library stays on this device. The Auto-sync service cannot be reached.
             If this device is offline, connect it and try again.
           </p>
+          {keptOffline}
           {tryAgain}
         </>
       )}
@@ -140,49 +202,7 @@ export function AutoSyncSection({
             Offline. The sync service cannot be reached. Items you kept offline for {view.email}{' '}
             still open on this device.
           </p>
-          {view.cloudOnly.some((item) => view.offlineIds.includes(item.globalId)) && (
-            <>
-              <h3 id="kept-offline-title">Kept offline</h3>
-              <ul className="cloud-library" aria-labelledby="kept-offline-title">
-                {view.cloudOnly
-                  .filter((item) => view.offlineIds.includes(item.globalId))
-                  .map((item) => (
-                    <li key={item.globalId}>
-                      <div className="cloud-item-copy">
-                        <strong className="cloud-item-title">{item.title}</strong>
-                        <span className="item-meta">
-                          {kindNames[item.kind ?? ''] ?? 'Item'} · {bytes(item.byteLength ?? 0)}
-                        </span>
-                      </div>
-                      <div className="cloud-item-actions">
-                        <button
-                          className="button secondary"
-                          aria-label={`Open ${item.title}`}
-                          onClick={() => {
-                            enterViewer();
-                            controller.open(item.globalId);
-                          }}
-                        >
-                          Open
-                        </button>
-                        <button
-                          className="button secondary"
-                          aria-label={`Download ${item.title}`}
-                          disabled={busy}
-                          onClick={act(async () => {
-                            const { blob, name } = await controller.download(item.globalId);
-                            downloadBlob(blob, name);
-                            notify('Download started. Check your downloads.');
-                          })}
-                        >
-                          Download
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-              </ul>
-            </>
-          )}
+          {keptOffline}
           {tryAgain}
         </>
       )}
@@ -308,7 +328,12 @@ export function AutoSyncSection({
             </p>
           )}
           {view.included && !view.needsResync && (
-            <EncryptionPanel controller={controller} encryption={view.encryption} notify={notify} />
+            <EncryptionPanel
+              key={view.epoch}
+              controller={controller}
+              encryption={view.encryption}
+              notify={notify}
+            />
           )}
           {view.conflicts.map((conflict) => (
             <p className="notice" key={`${conflict.title}-${conflict.remoteTitle}`}>
@@ -440,7 +465,7 @@ export function AutoSyncSection({
                   <button
                     className="button secondary"
                     disabled={busy}
-                    onClick={act(async () => {
+                    onClick={sync(async () => {
                       const summary = syncSummary(await controller.syncNow(true));
                       if (summary) notify(summary);
                     })}
@@ -451,7 +476,7 @@ export function AutoSyncSection({
                 <button
                   className="button secondary"
                   disabled={busy}
-                  onClick={act(() => controller.setPaused(!view.paused))}
+                  onClick={sync(() => controller.setPaused(!view.paused))}
                 >
                   {view.paused ? 'Resume sync' : 'Pause sync on this device'}
                 </button>
@@ -477,6 +502,7 @@ export function AutoSyncSection({
           <label className="sync-signout-choice">
             <input
               type="checkbox"
+              aria-describedby="signout-help"
               checked={removeLocalCopies}
               onChange={(e) => setRemoveLocalCopies(e.target.checked)}
             />
@@ -485,6 +511,10 @@ export function AutoSyncSection({
               this device
             </span>
           </label>
+          <p className="field-help" id="signout-help">
+            This device then no longer knows which of its items are in your cloud library. If you
+            include its library again later, they are uploaded again, next to the earlier copies.
+          </p>
           {view.included && !view.needsResync && (
             <div className="notice error">
               {confirming === 'vault' ? (

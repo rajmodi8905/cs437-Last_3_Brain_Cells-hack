@@ -112,7 +112,10 @@ export interface SyncResult {
   needsResync?: true;
   /** The account's cloud storage is full; the waiting uploads are retried later. */
   quotaExceeded?: true;
-  /** The library was included, removed or reset on this device meanwhile, which ended this pass. */
+  /**
+   * The library was included, removed or reset in this browser meanwhile, or another tab synced
+   * it, which ended this pass.
+   */
   libraryChanged?: true;
   /** Set when the engine refused to run against a library other than the included one. */
   blocked?: 'library-mismatch';
@@ -141,7 +144,7 @@ type UploadOp = Extract<PendingOp, { kind: 'upload' | 'reseal' }>;
 /** Encryption was turned on, here or on another device, while a pass was sending items readable. */
 class EncryptedMeanwhile extends Error {}
 
-/** The library was included, removed or reset on this device while a pass was running. */
+/** While a pass was running, this browser got another library, or another tab synced it. */
 class LibraryChanged extends Error {}
 
 /** Whether two listings show the same readable copy of an item. */
@@ -154,7 +157,8 @@ const sameCopy = (one?: ChangeItem, other?: ChangeItem) =>
   one.contentSha256 === other.contentSha256;
 
 /** What a pass compares the saved state with later, to see what the student changed meanwhile. */
-const noted = ({ included, epoch, catalogue }: SyncSnapshot) => ({
+const noted = ({ stamp, included, epoch, catalogue }: SyncSnapshot) => ({
+  stamp,
   included,
   epoch,
   items: Object.keys(catalogue),
@@ -227,7 +231,7 @@ export class SyncEngine {
   /** Stops a running pass at its next step; the choice itself is in the saved state. */
   private paused = false;
   /** What the running pass read from the saved state, or left there last. */
-  private seen: { included: boolean; epoch?: number; items: string[] } = noted(emptySnapshot());
+  private seen = noted(emptySnapshot());
   private vaultSecret?: VaultSecretStore;
   /** Vault keys derived for the settings and epoch they were checked against. */
   private keyCache?: { vaultSalt: string; epoch: number; keys: VaultKeys };
@@ -412,9 +416,11 @@ export class SyncEngine {
    * that is another one now, which ends the pass.
    */
   private async saveState(snapshot: SyncSnapshot): Promise<void> {
-    const { included, epoch, items } = this.seen;
+    const { stamp, included, epoch, items } = this.seen;
     await this.state.update((stored) => {
-      if (stored.included !== included || stored.epoch !== epoch) throw new LibraryChanged();
+      if (stored.stamp !== stamp || stored.included !== included || stored.epoch !== epoch)
+        throw new LibraryChanged();
+      snapshot.stamp = globalThis.crypto.randomUUID();
       snapshot.paused = stored.paused;
       if (stored.epoch === snapshot.epoch) snapshot.e2ee ??= stored.e2ee;
       for (const globalId of items)
@@ -1125,9 +1131,12 @@ export class SyncEngine {
     return result;
   }
 
-  /** After a removal elsewhere: forget old cloud state; the user must include again. */
+  /**
+   * After a removal elsewhere: forget old cloud state; the user must include again. Once that was
+   * done, also in another tab, nothing is forgotten: the library may be included again by now.
+   */
   async startAgain(epoch: number) {
-    await this.resetLocal(epoch);
+    if ((await this.status()).needsResync) await this.resetLocal(epoch);
   }
 
   private async resetLocal(epoch: number) {
@@ -1596,11 +1605,12 @@ export class SyncEngine {
     const settings = snapshot.e2ee;
     const epoch = snapshot.epoch;
     if (!settings || epoch === undefined || !this.vaultSecret) return undefined;
-    const cached = this.keyCache;
-    if (cached?.vaultSalt === settings.vaultSalt && cached.epoch === epoch) return cached.keys;
+    // Read each time: another tab can have removed it from this device since.
     const stored = await this.vaultSecret.get();
     if (!stored || stored.vaultSalt !== settings.vaultSalt || stored.epoch !== epoch)
       return undefined;
+    const cached = this.keyCache;
+    if (cached?.vaultSalt === settings.vaultSalt && cached.epoch === epoch) return cached.keys;
     const keys = await deriveVaultKeys(stored.secret, fromBase64url(settings.vaultSalt));
     if (!(await verifyKeyCheck(keys, epoch, settings.keyCheck))) return undefined;
     this.keyCache = { vaultSalt: settings.vaultSalt, epoch, keys };
@@ -1675,8 +1685,11 @@ export class SyncEngine {
       await this.api.setVaultE2ee({ opId: this.newId(), epoch: at, ...settings });
     } catch (cause) {
       // Refused: the library has other settings (or none can be set), so this secret is unused.
-      // Otherwise it stays: the student has written its recovery code down and tries again.
-      if (cause instanceof ApiFailure && !isTransient(cause) && !isSessionChanged(cause))
+      // Otherwise it stays: the student has written its recovery code down and tries again. One
+      // that another tab has made since, for the library that follows, stays too.
+      const refused =
+        cause instanceof ApiFailure && !isTransient(cause) && !isSessionChanged(cause);
+      if (refused && (await this.vaultSecret!.get())?.vaultSalt === stored.vaultSalt)
         await this.vaultSecret!.delete();
       throw cause;
     }
