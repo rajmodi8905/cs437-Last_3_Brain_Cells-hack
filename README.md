@@ -17,7 +17,7 @@ https://github.com/user-attachments/assets/69bf0032-89fb-40a4-a01a-e86cb54648ef
 
 Built by **Raj Modi, Chaitanya and Nakshatra**. A student project, not an official IIT Gandhinagar service.
 
-**Status, 26 December 2026:** there is no public copy at the moment. The pilot on Azure ran from 6 November to 6 December 2026 and has ended. AnyRecall can now run on one campus server without a cloud account; that is built and tested, and waits for a server. It can also open from INSIIT with a note filled in; that waits for INSIIT's team to review the patch, and has not run on a phone yet. See [Host it on a campus server](docs/pilot/campus-hosting.md).
+**Status, 26 December 2026:** there is no public copy at the moment. The pilot on Azure ran from 6 November to 6 December 2026 and has ended. AnyRecall can now run on one campus server without a cloud account; that is built and tested, and waits for a server. It can also open from INSIIT with a note filled in; that ran on an Android phone on 29 December ([record](docs/verification/2026-12-29-insiit-phone.md)) and waits for INSIIT's team to review the patch. See [Host it on a campus server](docs/pilot/campus-hosting.md).
 
 ## Three ways to use it
 
