@@ -17,7 +17,7 @@ https://github.com/user-attachments/assets/69bf0032-89fb-40a4-a01a-e86cb54648ef
 
 Built by **Raj Modi, Chaitanya and Nakshatra**. A student project, not an official IIT Gandhinagar service.
 
-**Status, 26 December 2026:** there is no public copy at the moment. The pilot on Azure ran from 6 November to 6 December 2026 and has ended. AnyRecall can now run on one campus server without a cloud account; that is built and tested, and waits for a server. It can also open from INSIIT with a note filled in; that ran on an Android phone on 29 December ([record](docs/verification/2026-12-29-insiit-phone.md)) and waits for INSIIT's team to review the patch. See [Host it on a campus server](docs/pilot/campus-hosting.md).
+**Status, 30 December 2026:** there is no public copy at the moment. The pilot on Azure ran from 6 November to 6 December 2026 and has ended. AnyRecall can now run on one campus server without a cloud account; that is built and tested, and waits for a server. It can also open from INSIIT with a note filled in; that ran on an Android phone on 29 December ([record](docs/verification/2026-12-29-insiit-phone.md)) and waits for INSIIT's team to review the patch. See [Host it on a campus server](docs/pilot/campus-hosting.md).
 
 ## Three ways to use it
 
@@ -48,7 +48,7 @@ Convert HEIC, HEVC and MOV before import. Failed processing keeps the saved orig
 
 ### Save from INSIIT and other apps
 
-An announcement or event in another app can be saved without copying it. A link such as `https://recall.example.org/#/add?title=…&text=…` opens AnyRecall with the note already filled in, and nothing is stored until the student presses **Save locally**. The text stays in the part of the address after the `#`, which browsers do not send to the site.
+An announcement or event in another app can be saved without copying it. A link such as `https://recall.example.org/#/add?title=…&text=…` opens AnyRecall with the note already filled in, and it joins the library only when the student presses **Save locally**. A note they had already started is never replaced without asking, also after Android has closed its page. The text stays in the part of the address after the `#`, which browsers do not send to the site.
 
 - [The link format](docs/integration/save-link.md), for any campus app.
 - [AnyRecall in the INSIIT app](docs/integration/insiit/README.md): a patch that adds an AnyRecall tile to INSIIT's home screen and "Save to AnyRecall" to announcements and events. INSIIT's team has not reviewed it yet.
@@ -190,8 +190,8 @@ Failures exit nonzero; skipped or flaky suite results are rejected. Repeated run
 | Command                                      | What it runs                                                                                               |                                                    Result |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------: |
 | `npm run check`, `npm run format:check`      | TypeScript, ESLint, product copy rules, specification registry, Prettier                                   |                                                      pass |
-| `npm run test:fast`                          | Root unit and component tests (Vitest)                                                                     |                                                220 passed |
-| `npm run build`, then `npm run test:browser` | Root Chromium tests of the production build                                                                |                                                 70 passed |
+| `npm run test:fast`                          | Root unit and component tests (Vitest)                                                                     |                                                279 passed |
+| `npm run build`, then `npm run test:browser` | Root Chromium tests of the production build                                                                |                                                 79 passed |
 | `npm run test:acceptance`                    | Root acceptance with the real models                                                                       |                                                 12 passed |
 | `npm run test:pilot`                         | Pilot server, sync, Telegram and WhatsApp tests on memory stores                                           | 949 passed, 76 skipped (they need PostgreSQL and Azurite) |
 | `npm run test:pilot:storage`                 | The same pilot tests on memory stores and on PostgreSQL and Azurite (needs Docker)                         |                                              1,221 passed |
@@ -200,7 +200,7 @@ Failures exit nonzero; skipped or flaky suite results are rejected. Repeated run
 | `npm run test:pilot:campus`                  | The [campus server](docs/pilot/campus-hosting.md) from first start to restore, behind nginx (needs Docker) |                                                  9 passed |
 | `node scripts/check-release.mjs dist /`      | Validates the built `dist/` as a release artifact                                                          |                                                      pass |
 
-The results are from a native run on 27 December 2026 on an Apple Silicon Mac with Node 26.11.1 (CI and the Docker image use Node 24), with no failures.
+The results are from GitHub's run on 30 December 2026, on Linux with Node 24, with no failures. Only `npm run test:pilot` ran on an Apple Silicon Mac with Node 26.11.1: on GitHub its tests are part of `test:pilot:storage`.
 
 `npm test` runs the fast, browser and acceptance suites in turn. The specification is [SPEC.md](SPEC.md), statements S1 to S17; [tests/spec/coverage.json](tests/spec/coverage.json) maps each statement to its tests, and `npm run spec:summary` reports S1 to S15 from the latest run. Earlier dated runs are in the [verification index](docs/verification/README.md), including the [8 November Docker checker run](docs/verification/2026-11-08-checker.md). Retrieval fixtures are consumed regression data, not a general accuracy estimate. Automated tests use development sign-in and stand-ins for Google, Telegram and Meta; results on real phones are the owner's reports in the [7 November phone check](docs/pilot/2026-11-07-phone-check.md) and the 12 November Telegram check above.
 
@@ -229,6 +229,7 @@ The app is a React, Vite and TypeScript PWA. Its library is an IndexedDB databas
 | Containers and the campus server setup            | `pilot/deploy/`, `pilot/deploy/campus/`                                  |
 | Azure deployment (ended)                          | `pilot/azure/`                                                           |
 | Links from other apps, and the INSIIT patch       | `src/app/saveLink.ts`, `docs/integration/`                               |
+| Notes that are started and not saved              | `src/app/unsavedNote.ts`                                                 |
 
 The Azure pilot's address, container image and paths kept the earlier name (`campusrecall…`, `campus-recall…`); they are deployment names, not the product's.
 
