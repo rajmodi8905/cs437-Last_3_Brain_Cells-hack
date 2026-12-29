@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { readSaveLink } from '../../src/app/saveLink';
 import type { AnyRecallServices } from '../../src/app/services';
+import { storeShare } from '../../src/app/shareTarget';
 import type { LibraryItem, SaveInput } from '../../src/shared';
 import { App } from '../../src/ui/App';
 
@@ -266,4 +267,86 @@ it('[S17] keeps the text through the welcome dialog and a look at the policies',
   await go('/settings');
   await go('/terms');
   expect(await screen.findByRole('link', { name: 'Back to Settings' })).toBeTruthy();
+});
+
+it('[S17] the library says what a save left behind, and it is still on Add', async () => {
+  const save = start('/add');
+  save.mockResolvedValueOnce(saved('one')).mockRejectedValueOnce(new Error('The disk is full.'));
+  const choose = async (type: string, ...names: string[]) => {
+    const files = names.map((name) => new File([name], name, { type }));
+    fireEvent.change(await screen.findByLabelText('Choose files to save'), { target: { files } });
+  };
+  await write('My own note');
+  fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
+  await choose('application/pdf', 'one.pdf', 'two.pdf', 'three.pdf');
+  const listed = () =>
+    screen.queryAllByRole('button', { name: /^Remove / }).map((b) => b.ariaLabel);
+  saveLocally();
+  await waitFor(() => expect(window.location.hash).toBe('#/library'));
+  await follow();
+  expect(screen.getByRole('alert').textContent).toContain(
+    'Stopped at two.pdf. 2 remaining file(s) were not saved. The note you started on Add is not saved yet.',
+  );
+  await go('/add');
+  expect(listed()).toEqual(['Remove two.pdf', 'Remove three.pdf']);
+
+  // The note beside them is saved alone.
+  fireEvent.click(screen.getByRole('tab', { name: 'Note' }));
+  saveLocally();
+  await waitFor(() => expect(window.location.hash).toBe('#/library'));
+  await follow();
+  expect(screen.getByRole('alert').textContent).toBe(
+    'The files you chose on Add are not saved yet.',
+  );
+  await go('/add');
+  expect(listed()).toEqual(['Remove two.pdf', 'Remove three.pdf']);
+
+  // Long as it is, and whatever the files are called, the student can read which ones are missing.
+  await choose('text/plain', 'Hash tables.txt', 'JSON.txt', 'notes.txt');
+  saveLocally();
+  await waitFor(() => expect(window.location.hash).toBe('#/library'));
+  await follow();
+  const why = 'is a TXT file. Choose a JPEG, PNG, WebP, PDF, MP3, WAV, M4A or MP4 file.';
+  expect(screen.getByRole('alert').textContent).toBe(
+    `“Hash tables.txt” ${why} “JSON.txt” ${why} “notes.txt” ${why} 3 remaining file(s) were not saved.`,
+  );
+
+  // Whichever screen is open when a save fails, the student hears of it.
+  await go('/add');
+  await write('Another note');
+  let fail = () => {};
+  save.mockImplementationOnce(
+    () => new Promise((_, reject) => (fail = () => reject(new Error('The disk is full.')))),
+  );
+  saveLocally();
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(6));
+  await go('/settings');
+  await act(async () => fail());
+  expect(window.location.hash).toBe('#/settings');
+  expect(screen.getByRole('alert').textContent).toBe(
+    'What you were saving on Add is not saved yet. The disk is full.',
+  );
+});
+
+it('[S17] holds a share from another app until it is used, and offers it once', async () => {
+  const cache = new Map<string, Response>();
+  const put = async (key: string, value: Response) => void cache.set(key, value);
+  const open = async () => ({ put, match: async (key: string) => cache.get(key) });
+  vi.stubGlobal('caches', { open, delete: async () => cache.clear() });
+  try {
+    const form = new FormData();
+    form.set('text', 'Dinner is from 7:30 pm.');
+    const id = await storeShare(form, new URL('/', location.href).href);
+    const save = start(`/add?share=${id}`);
+    await waitFor(() => expect(note()).toBe('Dinner is from 7:30 pm.'));
+    expect(window.location.hash).toBe('#/add');
+    saveLocally();
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await follow();
+    await go('/add');
+    fireEvent.click(screen.getByRole('tab', { name: 'Note' }));
+    expect(note()).toBe('');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

@@ -45,7 +45,7 @@ On INSIIT commit `1b24e08` (19 December 2026):
 
 On 29 December 2026 it ran in a real INSIIT build on a phone (moto g85 5G, Android 16, Chrome 159), with INSIIT's start fixed as described below. The tile and both Save buttons work, also in airplane mode, with the largest system text and in INSIIT's dark theme. Notes with symbols, Hindi, Gujarati, emoji and up to 19,000 characters arrived unchanged. [All steps and results](../../verification/2026-12-29-insiit-phone.md).
 
-**Open fault:** when AnyRecall is installed on the home screen, a link from INSIIT throws away a note in AnyRecall that is not saved yet ([issue 84](https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues/84)).
+**Found there, and fixed after it:** with AnyRecall installed on the home screen, a link from INSIIT threw away a note in AnyRecall that was not saved yet ([issue 84](https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues/84)). AnyRecall now brings the note back and asks first. `tests/e2e/started-note.spec.ts` checks this in desktop Chromium, closing the page and opening a new one as Android does. The steps on the phone still have to be repeated.
 
 **Not checked:** Google's own sign-in page, a release build of INSIIT, and an iPhone.
 

@@ -1,20 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowRight, LoaderCircle, X } from 'lucide-react';
 import type { LibraryItem, LibraryRepository, SaveInput } from '../shared';
 import type { CaptureService } from '../app/services';
+import { AddDraft, EMPTY, TITLE, inUse, openTab, type Offer } from '../app/addDraft';
 import { plainMessage } from '../app/plainError';
 import type { SaveLink } from '../app/saveLink';
-import { takeShare } from '../app/shareTarget';
+import type { SharedDraft } from '../app/shareTarget';
+import { hasUnsavedNote, takeUnsavedNote, type Tab, type Words } from '../app/unsavedNote';
 import { fileProblem, sameFile } from '../app/fileCheck';
 import {
   MAX_FOLDER_FILES,
-  folderName,
   freeBytes,
   isFolderEntry,
-  sortFolder,
   walkEntries,
   type FolderEntry,
-  type SkippedFile,
 } from '../app/folderFiles';
 import { bytes } from './hooks';
 import { focusHeading } from './useScreenChange';
@@ -25,103 +24,109 @@ const typingIn = (target: EventTarget | null) =>
 /** Folders can be picked only where the browser supports it; elsewhere Add looks as before. */
 const canPickFolder = () =>
   typeof HTMLInputElement !== 'undefined' && 'webkitdirectory' in HTMLInputElement.prototype;
-/**
- * What one added folder brought in, shown as a summary above the file list. The summary is
- * worked out again from the files of that folder still selected, so removing them keeps it
- * true, and removing all of them removes the summary and its skipped files with it.
- */
-interface FolderNote {
-  id: number;
-  name?: string;
-  ready: File[];
-  skipped: SkippedFile[];
-  overLimit: number;
-  truncated: boolean;
+const STARTED = {
+  file: 'the files you chose',
+  note: 'the note you started',
+  webpage: 'the webpage you started',
+};
+/** Said on the Library when a save leaves something on these tabs. */
+function notSaved(tabs: Tab[], files: File[]) {
+  const title = tabs.includes('file') && !files.length;
+  const what = tabs
+    .map((tab) => (tab === 'file' && title ? 'the title you typed for a file' : STARTED[tab]))
+    .join(' and ');
+  const are = tabs.length > 1 || (tabs[0] === 'file' && !title) ? 'are' : 'is';
+  return what && `${what.replace('the', 'The')} on Add ${are} not saved yet.`;
 }
-/** Folder summaries keep their number while they are kept in a draft. */
-let nextFolder = 0;
-/**
- * What is on Add and not saved yet. The app holds it while it is open, so looking at another
- * screen, or a link from another app that opens one, does not lose it.
- */
-export interface AddDraft {
-  tab: 'file' | 'note' | 'webpage';
-  files: File[];
-  folderNotes: FolderNote[];
-  title: string;
-  text: string;
-  url: string;
-  /** The page `text` was captured from. Another address clears that text. */
-  captured?: { url: string; title: string };
-  captureNotice: string;
-  shareNotice: string;
-  linkNotice: string;
+/** “notes.pdf” and 2 more */
+const named = (first: string, more: number) => `“${first}”${more > 0 ? ` and ${more} more` : ''}`;
+function shareName({ title, files, url }: Offer) {
+  const name = title || files[0]?.name || url;
+  return name ? named(name, files.length - 1) : 'new text';
+}
+/** Names something from an earlier page, with a button that lets it go. */
+function Reminder({
+  children,
+  button,
+  disabled,
+  onPress,
+}: {
+  children: React.ReactNode;
+  button: string;
+  disabled: boolean;
+  onPress: () => void;
+}) {
+  return (
+    <div className="notice" role="status">
+      <span>{children}</span>
+      <button
+        className="text-button"
+        type="button"
+        disabled={disabled}
+        onClick={(e) => {
+          // It can move to where “Keep what I started” was, under the second click of a double click.
+          if (e.detail > 1) return;
+          onPress();
+          focusHeading();
+        }}
+      >
+        {button}
+      </button>
+    </div>
+  );
 }
 export function Add({
   repository,
   capture: { captureWebpage, extractHtml, extractPdfText, validateWebUrl },
-  draft,
+  draft: held,
   link,
   onLinkDone,
+  share,
+  onShareDone,
   onSaved,
+  onFailed,
 }: {
   repository: Pick<LibraryRepository, 'save'>;
   capture: CaptureService;
+  /** The app holds what is on Add, so that it outlives this screen. */
   draft?: React.RefObject<AddDraft | undefined>;
   /** The note a "Save to AnyRecall" link asks for, until it is used or refused. */
   link?: SaveLink;
   onLinkDone?: () => void;
+  /** What another app shared, until it is used or refused. */
+  share?: SharedDraft | 'missing';
+  onShareDone?: () => void;
   /** `stay`: a link's text is waiting here, so the student goes on with it after this save. */
   onSaved: (items: LibraryItem[], warning?: string, stay?: boolean) => void;
+  /** Nothing was saved, and the student has left Add meanwhile. */
+  onFailed?: (message: string) => void;
 }) {
-  const kept = draft?.current;
-  const [tab, setTab] = useState<AddDraft['tab']>(kept?.tab ?? 'file');
-  const [files, setFiles] = useState<File[]>(kept?.files ?? []);
-  const [title, setTitle] = useState(kept?.title ?? '');
-  const [text, setText] = useState(kept?.text ?? '');
-  const [url, setUrl] = useState(kept?.url ?? '');
-  const [busy, setBusy] = useState(false);
-  const [capturing, setCapturing] = useState(false);
-  const [error, setError] = useState('');
-  const [captureNotice, setCaptureNotice] = useState(kept?.captureNotice ?? '');
+  const own = useRef<AddDraft>(undefined);
+  const draft = ((held ?? own).current ??= new AddDraft());
+  const {
+    words,
+    files,
+    folderNotes,
+    shareNotice,
+    linkNotice,
+    earlier,
+    busy,
+    capturing,
+    reading,
+    error,
+  } = useSyncExternalStore(draft.subscribe, draft.read);
+  const { tab } = words;
+  const { started, missing } = draft;
   const [drag, setDrag] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const folderInput = useRef<HTMLInputElement>(null);
-  const [folderNotes, setFolderNotes] = useState<FolderNote[]>(kept?.folderNotes ?? []);
-  const [reading, setReading] = useState(false);
-  const lastCapture = useRef(kept?.captured);
-  const [shareNotice, setShareNotice] = useState(kept?.shareNotice ?? '');
-  const [linkNotice, setLinkNotice] = useState(kept?.linkNotice ?? '');
   const fileList = useRef<HTMLUListElement>(null);
   const dropzone = useRef<HTMLButtonElement>(null);
   // After a remove, the file whose remove button should take focus (or the drop zone).
   const focusAfterRemove = useRef<number | undefined>(undefined);
-  /** Adds to the selection. The same file picked again is listed once. */
-  const addFiles = (added: File[]) =>
-    setFiles((current) => [
-      ...current,
-      ...added.filter(
-        (file, i) =>
-          !current.some((kept) => sameFile(kept, file)) &&
-          !added.slice(0, i).some((earlier) => sameFile(earlier, file)),
-      ),
-    ]);
-  /** Adds a folder's files that can be saved; the rest are listed as skipped, with reasons. */
-  const addFolder = (
-    folderFiles: File[],
-    name = folderName(folderFiles),
-    truncated = false,
-    unread: SkippedFile[] = [],
-  ) => {
-    const { ready, skipped, overLimit } = sortFolder(folderFiles);
-    addFiles(ready);
-    const note = { name, ready, skipped: [...unread, ...skipped], overLimit, truncated };
-    const id = nextFolder++;
-    setFolderNotes((current) => [...current, { id, ...note }]);
-  };
   const removeFile = (index: number) => {
     focusAfterRemove.current = index;
-    setFiles((current) => current.filter((_, i) => i !== index));
+    draft.change({ files: files.filter((_, i) => i !== index), shareNotice: '' });
   };
   useEffect(() => {
     const index = focusAfterRemove.current;
@@ -144,118 +149,94 @@ export function Add({
     }))
     .filter((note) => note.ready.length > 0 || note.added === 0);
   // Pasting on Add: an image joins Files; text starts a note. A paste into a field stays there.
-  const pasteBlocked = useRef(false);
-  pasteBlocked.current = busy || capturing;
   useEffect(() => {
     const paste = (e: ClipboardEvent) => {
-      if (pasteBlocked.current || typingIn(e.target) || typingIn(document.activeElement)) return;
+      const { busy, capturing } = draft.state;
+      if (busy || capturing || typingIn(e.target) || typingIn(document.activeElement)) return;
       const data = e.clipboardData;
       if (!data) return;
       const pasted = Array.from(data.files ?? []);
       if (pasted.length) {
         e.preventDefault();
-        setTab('file');
-        setError('');
-        addFiles(pasted);
-        setShareNotice(
-          pasted.length === 1
-            ? 'Pasted file added. Check it, then save locally.'
-            : `${pasted.length} pasted files added. Check them, then save locally.`,
-        );
+        draft.turnTo('file');
+        draft.addFiles(pasted);
+        draft.change({
+          shareNotice:
+            pasted.length === 1
+              ? 'Pasted file added. Check it, then save locally.'
+              : `${pasted.length} pasted files added. Check them, then save locally.`,
+        });
         return;
       }
       const pastedText = data.getData('text/plain');
       if (!pastedText.trim()) return;
       e.preventDefault();
-      setTab('note');
-      setError('');
-      setText((current) => (current.trim() ? `${current}\n${pastedText}` : pastedText));
-      setShareNotice('Pasted text added to a note. Check it, then save locally.');
+      draft.turnTo('note');
+      const { text } = draft.state.words;
+      draft.write({ text: text.trim() ? `${text}\n${pastedText}` : pastedText });
+      draft.change({
+        shareNotice: 'Pasted text added to a note. Check it, then save locally.',
+      });
     };
     document.addEventListener('paste', paste);
     return () => document.removeEventListener('paste', paste);
   }, []);
-  // A share from another app (Android share sheet) opens Add with the share's id. Fill the form
-  // from it and delete the temporary copy; the student still checks it and saves.
+  // What the student started on a page that has closed comes back here first (see unsavedNote.ts).
+  const [ready, setReady] = useState(() => !draft.vacant || !hasUnsavedNote());
   useEffect(() => {
-    const id = new URLSearchParams(location.hash.split('?')[1] ?? '').get('share');
-    if (!id) return;
-    // The id is used once; reloading shows an empty Add screen.
-    history.replaceState(history.state, '', '#/add');
-    let current = true;
-    const missing = 'The shared item is no longer here. Share it again, or choose it below.';
-    void takeShare(id, new URL(import.meta.env.BASE_URL, location.href).href)
-      .then((draft) => {
-        if (!current) return;
-        if (!draft) return setShareNotice(missing);
-        setTab(draft.tab);
-        setFiles(draft.files);
-        setTitle(draft.title);
-        setText(draft.text);
-        setUrl(draft.url);
-        setShareNotice(
-          draft.tab === 'file'
-            ? 'The shared files are ready. Check them, then save locally.'
-            : 'The shared text is ready. Check it, then save locally.',
-        );
-      })
-      .catch(() => current && setShareNotice(missing));
-    return () => {
-      current = false;
-    };
+    if (ready) return;
+    void takeUnsavedNote((note, copy) => draft.bringBack(note, copy))
+      .catch(() => {})
+      .then(() => setReady(true));
   }, []);
-  // A "Save to AnyRecall" link fills in a note. What the student has started is never replaced
-  // without asking.
-  const [offered, setOffered] = useState<SaveLink>();
-  const waiting = useRef<SaveLink>(undefined);
-  waiting.current = offered;
-  const started = useRef(false);
-  started.current = files.length > 0 || [title, text, url].some((value) => value.trim());
-  useEffect(() => {
-    if (!draft) return;
-    // What is being saved right now is not unsaved too: coming back must not save it twice.
-    draft.current =
-      started.current && !busy
-        ? {
-            tab,
-            files,
-            folderNotes,
-            title,
-            text,
-            url,
-            captured: lastCapture.current,
-            captureNotice,
-            shareNotice,
-            linkNotice,
-          }
-        : undefined;
-  });
-  const linkDone = () => {
-    setOffered(undefined);
-    onLinkDone?.();
+  // A "Save to AnyRecall" link fills in a note, and a share from another app fills in what it
+  // brings. The app holds both until they are used or refused here; the student still saves.
+  const offer = useMemo(
+    (): Offer | undefined =>
+      link
+        ? { source: 'link', tab: 'note', files: [], url: '', ...link }
+        : share && share !== 'missing'
+          ? { source: 'share', ...share }
+          : undefined,
+    [link, share],
+  );
+  const [asking, setAsking] = useState(false);
+  const offered = asking ? offer : undefined;
+  // A save can end after the student has left this screen, or is back on it.
+  useLayoutEffect(() => {
+    draft.screen = { offer };
+  }, [offer]);
+  useLayoutEffect(() => () => draft.leave(), []);
+  const offerDone = ({ source }: Offer) => {
+    setAsking(false);
+    (source === 'link' ? onLinkDone : onShareDone)?.();
   };
-  const fillFrom = (from: SaveLink, before = '') => {
-    linkDone();
-    setTab('note');
-    setFiles([]);
-    setFolderNotes([]);
-    setTitle(from.title);
-    setText(from.text);
-    setUrl('');
-    // This text was not captured from a page, so typing an address does not clear it.
-    lastCapture.current = undefined;
-    setCaptureNotice('');
-    setError('');
-    setShareNotice('');
-    setLinkNotice(
-      `${before}This text came from a link. ${from.truncated ? 'Only its first 20,000 characters fit in a note. ' : ''}Check it, then save locally.`,
-    );
+  const fillFrom = (offer: Offer, before = '') => {
+    offerDone(offer);
+    draft.fill(offer);
+    if (offer.source === 'link')
+      draft.change({
+        linkNotice: `${before}This text came from a link. ${offer.truncated ? 'Only its first 20,000 characters fit in a note. ' : ''}Check it, then save locally.`,
+        shareNotice: '',
+      });
+    else
+      draft.change({
+        linkNotice: '',
+        shareNotice: `${before}The shared ${offer.tab === 'file' ? 'files are ready. Check them' : 'text is ready. Check it'}, then save locally.`,
+      });
   };
   useEffect(() => {
-    if (!link) return;
-    if (started.current) setOffered(link);
-    else fillFrom(link);
-  }, [link]);
+    if (!offer || !ready) return;
+    if (draft.started) setAsking(true);
+    else fillFrom(offer);
+  }, [offer, ready]);
+  useEffect(() => {
+    if (share !== 'missing') return;
+    draft.change({
+      shareNotice: 'The shared item is no longer here. Share it again, or choose it below.',
+    });
+    onShareDone?.();
+  }, [share]);
   const question = useRef<HTMLDivElement>(null);
   useEffect(() => {
     // The student may be further down a long note when the link opens.
@@ -263,46 +244,59 @@ export function Add({
   }, [offered]);
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (busy) return;
-    setBusy(true);
-    setError('');
+    if (busy || capturing) return;
+    // From here on it is the student's own, also what a link brought. Should the page close
+    // meanwhile, the next one brings back what is not saved by then.
+    draft.change({ busy: true, error: '', filled: { ...draft.state.filled, [tab]: undefined } });
     const saved: LibraryItem[] = [];
+    /** Says why nothing was saved: here, or wherever the student is now. */
+    const failed = (message: string) => {
+      draft.change({ busy: false, error: message });
+      if (!draft.screen) onFailed?.(`What you were saving on Add is not saved yet. ${message}`);
+    };
     try {
       let inputs: SaveInput[];
       if (tab === 'file') {
         if (!files.length) throw new Error('Choose at least one file.');
-        if (!valid.length) {
-          setError(
+        if (!valid.length)
+          return failed(
             invalid.length === 1
               ? invalid[0]
               : 'None of these files can be saved. Remove them or choose other files.',
           );
-          return;
-        }
         // A large batch is checked against the space left before saving, so it does not stop
         // halfway with the device full.
         const needed = valid.reduce((sum, file) => sum + file.size, 0);
         const room = await freeBytes();
-        if (room !== undefined && needed > room) {
-          setError(
+        if (room !== undefined && needed > room)
+          return failed(
             `These files need about ${bytes(needed)}, but only ${bytes(room)} of space is left on this device. Remove some files or free up space, then save again.`,
           );
-          return;
-        }
         inputs = valid.map((file) => ({
           kind: 'file',
           file,
-          title: valid.length === 1 ? title : undefined,
+          title: valid.length === 1 ? words.fileTitle : undefined,
         }));
       } else {
-        if (!text.trim()) throw new Error('Add some text before saving.');
+        const { title, text, url, pageTitle, pageText } = words;
+        if (!(tab === 'note' ? text : pageText).trim())
+          throw new Error('Add some text before saving.');
         inputs = [
           tab === 'note'
             ? { kind: 'note', text, title }
-            : { kind: 'webpage', url: validateWebUrl(url).href, text, title },
+            : { kind: 'webpage', url: validateWebUrl(url).href, text: pageText, title: pageTitle },
         ];
       }
-      for (const value of inputs) saved.push(await repository.save(value));
+      for (const value of inputs) {
+        saved.push(await repository.save(value));
+        if (tab === 'file') draft.change({ saved: valid.slice(0, saved.length) });
+      }
+      // Only what was saved leaves Add. What is on another tab stays, and so does what a folder
+      // brought meanwhile.
+      const now = draft.state;
+      const left = now.files.filter((file) => tab !== 'file' || !files.includes(file));
+      const rest = openTab({ ...now.words, ...EMPTY[tab] }, left, draft.missing);
+      const more = inUse(rest, left);
       // Files that cannot be saved were listed with the reason; say so again on the Library.
       const folderSkipped =
         tab === 'file' ? liveFolders.reduce((sum, note) => sum + note.skipped.length, 0) : 0;
@@ -312,54 +306,88 @@ export function Add({
             ? `${invalid.join(' ')} ${invalid.length} remaining file(s) were not saved.`
             : '',
           folderSkipped ? `${folderSkipped} file(s) from the folder were skipped.` : '',
+          notSaved(more, left),
         ]
           .filter(Boolean)
           .join(' ') || undefined;
-      setFiles([]);
-      setFolderNotes([]);
-      setText('');
-      setTitle('');
-      setUrl('');
-      // A link that came while this was being written or saved gets its turn now.
-      const next = waiting.current;
+      draft.change({
+        words: rest,
+        files: left,
+        saved: [],
+        folderNotes: now.folderNotes.filter(
+          (note) => tab !== 'file' || !folderNotes.includes(note),
+        ),
+        shareNotice: '',
+        busy: false,
+      });
+      // A link or a share that came while this was being written or saved gets its turn now. It
+      // waits for the next visit if something else is still here, or the student has left.
+      const next = more.length ? undefined : draft.screen?.offer;
       onSaved(saved, skipped, !!next);
       if (next) {
-        fillFrom(next, 'What you started is saved. ');
+        fillFrom(next, skipped ? '' : 'What you started is saved. ');
         window.scrollTo(0, 0);
         focusHeading();
       }
     } catch (cause) {
+      const message = plainMessage(cause);
+      if (!saved.length) return failed(message);
+      // The rest stay selected; what was saved is not offered again. A title typed before there
+      // were several files was for the first one.
+      const now = draft.state;
+      draft.change({
+        words: { ...now.words, ...EMPTY.file },
+        files: now.files.filter((file) => !now.saved.includes(file)),
+        saved: [],
+        busy: false,
+      });
       const remaining = valid.length - saved.length + invalid.length;
-      const message = `${plainMessage(cause)}${saved.length ? ` Stopped at ${valid[saved.length]?.name ?? 'the next item'}. ${remaining} remaining file(s) were not saved.` : ''}`;
-      if (saved.length) {
-        // The rest stay selected; what was saved is not offered again.
-        const done = new Set(valid.slice(0, saved.length));
-        setFiles((current) => current.filter((file) => !done.has(file)));
-        onSaved(saved, message);
-      } else setError(message);
-    } finally {
-      setBusy(false);
+      const others = notSaved(inUse({ ...words, ...EMPTY.file }, []), []);
+      onSaved(
+        saved,
+        `${message} Stopped at ${valid[saved.length]?.name ?? 'the next item'}. ${remaining} remaining file(s) were not saved. ${others}`.trim(),
+      );
     }
   };
-  const capture = async () => {
-    setCapturing(true);
-    setError('');
+  /** Fills in the text of a webpage. Nothing else is done here until it has been read. */
+  const readPage = async (get: () => Promise<Partial<Words>>) => {
+    draft.change({ capturing: true, error: '' });
     try {
-      const value = await captureWebpage(url);
-      setText(value.text);
-      lastCapture.current = { url: value.url, title: value.title };
-      setCaptureNotice(
-        value.truncated
+      const { pageTitle, ...page } = await get();
+      draft.write({ ...page, pageTitle: draft.state.words.pageTitle || pageTitle });
+    } catch (cause) {
+      draft.change({ error: plainMessage(cause) });
+    } finally {
+      draft.change({ capturing: false });
+    }
+  };
+  const capture = () =>
+    readPage(async () => {
+      const value = await captureWebpage(words.url);
+      return {
+        pageText: value.text,
+        pageTitle: value.title,
+        captured: { url: value.url, title: value.title },
+        captureNotice: value.truncated
           ? 'Only the first 20,000 characters were captured. Check the website for the rest.'
           : '',
-      );
-      if (!title) setTitle(value.title);
-    } catch (cause) {
-      setError(plainMessage(cause));
-    } finally {
-      setCapturing(false);
-    }
-  };
+      };
+    });
+  const importSnapshot = (file: File) =>
+    readPage(async () => {
+      const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+      if (!isPdf && file.size > 2_000_000) throw new Error('HTML snapshot must be under 2 MB.');
+      const value = isPdf ? await extractPdfText(file) : extractHtml(await file.text());
+      return {
+        pageText: value.text,
+        pageTitle: value.title,
+        captured: undefined,
+        captureNotice: value.truncated
+          ? 'Only the first 20,000 characters of this snapshot were captured.'
+          : '',
+      };
+    });
+  const typedText = tab === 'note' ? words.text : words.pageText;
   return (
     <div className="add-page">
       <div className="page-heading">
@@ -386,10 +414,7 @@ export function Add({
                 aria-selected={tab === id}
                 className={tab === id ? 'selected' : ''}
                 type="button"
-                onClick={() => {
-                  setTab(id);
-                  setError('');
-                }}
+                onClick={() => draft.turnTo(id)}
               >
                 {label}
               </button>
@@ -398,8 +423,10 @@ export function Add({
           {offered && (
             <div className="notice" role="status" ref={question}>
               <span>
-                A link brought new text{offered.title && <>: “{offered.title}”</>}. What you started
-                is still here.
+                {offered.source === 'share'
+                  ? `You shared ${shareName(offered)}`
+                  : `A link brought new text${offered.title && `: “${offered.title}”`}`}
+                .{started && ' What you started is still here.'}
               </span>
               <span className="button-row">
                 <button
@@ -411,44 +438,93 @@ export function Add({
                     focusHeading();
                   }}
                 >
-                  Use the new text
+                  {offered.source === 'share' ? 'Use what I shared' : 'Use the new text'}
                 </button>
                 <button
                   className="text-button"
                   type="button"
                   onClick={() => {
-                    linkDone();
+                    offerDone(offered);
+                    // The question has said that it is still here.
+                    draft.change({ earlier: earlier && { ...earlier, started: [] } });
                     focusHeading();
                   }}
                 >
-                  Keep what I started
+                  {started ? 'Keep what I started' : 'Leave it out'}
                 </button>
               </span>
             </div>
           )}
-          {linkNotice && !offered && tab !== 'file' && (
+          {earlier?.started.includes(tab) && !offered && (
+            <Reminder
+              button="Discard it"
+              disabled={busy || capturing}
+              onPress={() => {
+                draft.write(EMPTY[tab]);
+                draft.change({ error: '', shareNotice: '' });
+              }}
+            >
+              You started this earlier and have not saved it yet.
+            </Reminder>
+          )}
+          {missing.length > 0 && (
+            <Reminder
+              button="Dismiss"
+              disabled={busy || capturing}
+              onPress={() =>
+                draft.change({ earlier: earlier && { ...earlier, files: [], title: '' } })
+              }
+            >
+              {named(missing[0], missing.length - 1)} {missing.length > 1 ? 'were' : 'was'} chosen
+              earlier but not saved. Choose {missing.length > 1 ? 'them' : 'it'} again.
+            </Reminder>
+          )}
+          {linkNotice && !offered && tab === 'note' && (
             <p className="notice" role="status">
               {linkNotice}
             </p>
           )}
+          {/* On every tab: the browser's own window can still be open when another one is shown. */}
+          <input
+            ref={input}
+            hidden={tab !== 'file'}
+            disabled={busy}
+            aria-label="Choose files to save"
+            tabIndex={-1}
+            className="sr-only"
+            type="file"
+            multiple
+            accept="image/jpeg,image/png,image/webp,application/pdf,audio/mpeg,audio/wav,audio/mp4,video/mp4"
+            onChange={(e) => {
+              draft.turnTo('file');
+              draft.addFiles(Array.from(e.target.files ?? []));
+              // Picking the same file again after removing it still reports a change.
+              e.target.value = '';
+            }}
+          />
+          {canPickFolder() && (
+            <input
+              ref={(element) => {
+                folderInput.current = element;
+                // React does not know this attribute, so it is set directly.
+                element?.setAttribute('webkitdirectory', '');
+              }}
+              hidden={tab !== 'file'}
+              disabled={busy}
+              aria-label="Choose a folder to save"
+              tabIndex={-1}
+              className="sr-only"
+              type="file"
+              multiple
+              onChange={(e) => {
+                draft.turnTo('file');
+                draft.addFolder(Array.from(e.target.files ?? []));
+                e.target.value = '';
+              }}
+            />
+          )}
           {tab === 'file' && (
             <>
-              <input
-                ref={input}
-                disabled={busy}
-                aria-label="Choose files to save"
-                tabIndex={-1}
-                className="sr-only"
-                type="file"
-                multiple
-                accept="image/jpeg,image/png,image/webp,application/pdf,audio/mpeg,audio/wav,audio/mp4,video/mp4"
-                onChange={(e) => {
-                  addFiles(Array.from(e.target.files ?? []));
-                  setError('');
-                  // Picking the same file again after removing it still reports a change.
-                  e.target.value = '';
-                }}
-              />
               <button
                 type="button"
                 ref={dropzone}
@@ -463,7 +539,7 @@ export function Add({
                 onDrop={(e) => {
                   e.preventDefault();
                   setDrag(false);
-                  setError('');
+                  draft.change({ error: '' });
                   // A dropped folder's contents are not in the file list, so its entries are
                   // walked. They must be taken now, while the drop event is still running.
                   const entries = Array.from(e.dataTransfer.items ?? [])
@@ -471,13 +547,13 @@ export function Add({
                     .filter((entry): entry is FolderEntry => !!entry);
                   const folders = entries.filter(isFolderEntry);
                   if (!folders.length) {
-                    addFiles(Array.from(e.dataTransfer.files));
+                    draft.addFiles(Array.from(e.dataTransfer.files));
                     return;
                   }
-                  setReading(true);
+                  draft.change({ reading: true });
                   void walkEntries(entries)
                     .then(({ files: found, skipped, truncated }) =>
-                      addFolder(
+                      draft.addFolder(
                         found,
                         folders.length === 1 ? folders[0].name : undefined,
                         truncated,
@@ -485,9 +561,11 @@ export function Add({
                       ),
                     )
                     .catch((cause) =>
-                      setError(`The folder could not be read. ${plainMessage(cause)}`),
+                      draft.change({
+                        error: `The folder could not be read. ${plainMessage(cause)}`,
+                      }),
                     )
-                    .finally(() => setReading(false));
+                    .finally(() => draft.change({ reading: false }));
                 }}
               >
                 <strong>
@@ -505,34 +583,14 @@ export function Add({
                 </span>
               </button>
               {canPickFolder() && (
-                <>
-                  <input
-                    ref={(element) => {
-                      folderInput.current = element;
-                      // React does not know this attribute, so it is set directly.
-                      element?.setAttribute('webkitdirectory', '');
-                    }}
-                    disabled={busy}
-                    aria-label="Choose a folder to save"
-                    tabIndex={-1}
-                    className="sr-only"
-                    type="file"
-                    multiple
-                    onChange={(e) => {
-                      setError('');
-                      addFolder(Array.from(e.target.files ?? []));
-                      e.target.value = '';
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="button secondary folder-pick"
-                    disabled={busy || reading}
-                    onClick={() => folderInput.current?.click()}
-                  >
-                    Choose a folder
-                  </button>
-                </>
+                <button
+                  type="button"
+                  className="button secondary folder-pick"
+                  disabled={busy || reading}
+                  onClick={() => folderInput.current?.click()}
+                >
+                  Choose a folder
+                </button>
               )}
               {liveFolders.map((note) => (
                 <div className="folder-summary" role="status" key={note.id}>
@@ -590,15 +648,16 @@ export function Add({
             </>
           )}
           {(tab !== 'file' || valid.length <= 1) && (
-            <label>
+            <label key={`title-${tab}`}>
               Title <span className="muted">optional</span>
               <input
-                value={title}
+                value={words[TITLE[tab]]}
+                readOnly={busy}
                 maxLength={120}
                 placeholder={
                   tab === 'note' ? 'e.g. CS437 project instructions' : 'A name you will recognize'
                 }
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => draft.write({ [TITLE[tab]]: e.target.value })}
               />
             </label>
           )}
@@ -611,23 +670,25 @@ export function Add({
                     type="url"
                     required
                     placeholder="https://…"
-                    value={url}
+                    value={words.url}
                     disabled={capturing || busy}
                     onChange={(e) => {
-                      const value = e.target.value;
-                      if (lastCapture.current && value !== lastCapture.current.url) {
-                        setText('');
-                        setCaptureNotice('');
-                        if (title === lastCapture.current.title) setTitle('');
-                        lastCapture.current = undefined;
-                      }
-                      setUrl(value);
+                      const url = e.target.value;
+                      const { captured, pageTitle } = words;
+                      // Another address clears the text of the page that was captured before.
+                      if (captured && url !== captured.url)
+                        draft.write({
+                          ...EMPTY.webpage,
+                          url,
+                          pageTitle: pageTitle === captured.title ? '' : pageTitle,
+                        });
+                      else draft.write({ url });
                     }}
                   />
                   <button
                     className="button secondary"
                     type="button"
-                    disabled={capturing || !url}
+                    disabled={busy || capturing || !words.url}
                     onClick={() => void capture()}
                   >
                     {capturing && <LoaderCircle size={16} className="spin" />} Capture
@@ -642,43 +703,30 @@ export function Add({
                 Import an HTML or PDF snapshot
                 <input
                   type="file"
+                  disabled={busy || capturing}
                   accept=".html,.htm,text/html,.pdf,application/pdf"
-                  onChange={async (e) => {
-                    setError('');
-                    try {
-                      const f = e.target.files?.[0];
-                      if (!f) return;
-                      const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
-                      if (!isPdf && f.size > 2_000_000)
-                        throw new Error('HTML snapshot must be under 2 MB.');
-                      const captured = isPdf
-                        ? await extractPdfText(f)
-                        : extractHtml(await f.text());
-                      setText(captured.text);
-                      lastCapture.current = undefined;
-                      setCaptureNotice(
-                        captured.truncated
-                          ? 'Only the first 20,000 characters of this snapshot were captured.'
-                          : '',
-                      );
-                      if (!title) setTitle(captured.title);
-                    } catch (cause) {
-                      setError(plainMessage(cause));
-                    }
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void importSnapshot(file);
                   }}
                 />
               </label>
             </>
           )}
           {tab !== 'file' && (
-            <label>
+            <label key={tab}>
               {tab === 'note' ? 'Note' : 'Saved page text'}
               <textarea
                 aria-label={tab === 'note' ? 'Note' : 'Saved page text'}
                 required
                 rows={10}
-                value={text}
-                onChange={(e) => setText(e.target.value)}
+                value={typedText}
+                readOnly={busy || capturing}
+                onChange={(e) => {
+                  const text = e.target.value;
+                  // From here on it is the student's own, so another address does not clear it.
+                  draft.write(tab === 'note' ? { text } : { pageText: text, captured: undefined });
+                }}
                 placeholder={
                   tab === 'note'
                     ? 'Paste the information you want to remember.'
@@ -686,7 +734,7 @@ export function Add({
                 }
               />
               <span className="field-help">
-                {Array.from(text).length.toLocaleString()} / 20,000 characters
+                {Array.from(typedText).length.toLocaleString()} / 20,000 characters
               </span>
             </label>
           )}
@@ -700,9 +748,9 @@ export function Add({
               {error}
             </div>
           )}
-          {captureNotice && tab === 'webpage' && (
+          {words.captureNotice && tab === 'webpage' && (
             <p className="notice" role="status">
-              {captureNotice}
+              {words.captureNotice}
             </p>
           )}
           <div className="form-footer">

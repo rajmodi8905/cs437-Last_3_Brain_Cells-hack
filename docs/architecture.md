@@ -9,6 +9,7 @@ AnyRecall has no hosted REST backend or inference endpoint. Its application API 
 | `src/main.tsx` | Creates one service instance and mounts the chosen view | Mount a replacement frontend here |
 | `src/app/services.ts` | Composes Dexie, the local engine, capture, preferences and live library subscription | Keep this contract and composition when changing the skin |
 | `src/app/useAnyRecall.ts` | React controller: loading, actions, search generations, notifications and app lifecycle | Reuse its state/actions, or replace it for a different interaction model |
+| `src/app/addDraft.ts`, `unsavedNote.ts` | What is on Add and not saved yet: held while the app is open, with a copy for the next page | Keep one for the whole app when replacing Add |
 | `src/ui/App.tsx` | Navigation, app shell and source-preview placement | Replace freely |
 | `src/ui/screens/` | Library/search and Settings presentation | Redesign one screen at a time |
 | `src/ui/Add.tsx`, `Viewer.tsx`, `ItemRow.tsx`, `Dialogs.tsx` | Capture forms, source rendering, rows and dialogs | Replace individually; their data uses shared contracts |
@@ -28,7 +29,7 @@ The stylesheet entry preserves import order because later responsive/readability
 
 ## Storage names
 
-The app was called Campus Recall until 12 November 2026, and its storage names changed with its name. On each device the library is the IndexedDB database `anyrecall`, the search models are in the Cache Storage cache `anyrecall-assets-v1`, a share waiting for Add is in `anyrecall-share`, and Auto-sync keeps one database per signed-in account, `anyrecall-pilot-sync-<account ID>`. Backups and exports carry `"format": "anyrecall"`; archives made before the rename are not accepted.
+The app was called Campus Recall until 12 November 2026, and its storage names changed with its name. On each device the library is the IndexedDB database `anyrecall`, the search models are in the Cache Storage cache `anyrecall-assets-v1`, a share waiting for Add is in `anyrecall-share`, what a student has started on Add and not saved is in localStorage as `anyrecall:unsaved:<ID>`, and Auto-sync keeps one database per signed-in account, `anyrecall-pilot-sync-<account ID>`. Backups and exports carry `"format": "anyrecall"`; archives made before the rename are not accepted.
 
 A library saved under the old name is not carried over, and the app does not delete it either: whatever an earlier version left on the device (the caches `campus-recall-assets-v1` and `campus-recall-share`, the database `campus-recall` and the databases named `campus-recall-pilot-sync-<account ID>`) stays where it is, unread. AnyRecall is built for its own students, not for users of the earlier version, so there is no migration (`tests/e2e/old-storage-kept.spec.ts`).
 

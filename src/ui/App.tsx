@@ -1,9 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { ArrowUpRight, Search, ShieldCheck, WifiOff, X } from 'lucide-react';
+import type { AddDraft } from '../app/addDraft';
 import type { AnyRecallServices } from '../app/services';
 import { useSaveLink } from '../app/saveLink';
+import { useShare } from '../app/useShare';
 import { useAnyRecall } from '../app/useAnyRecall';
-import { Add, type AddDraft } from './Add';
+import { Add } from './Add';
 import { Viewer } from './Viewer';
 import { Dialogs } from './Dialogs';
 import { Landing } from './Landing';
@@ -21,6 +23,7 @@ export function App({ services }: { services: AnyRecallServices }) {
   // Title, focus and scroll position follow the screen (see useScreenChange).
   useScreenChange(model.screen);
   const saveLink = useSaveLink();
+  const { share, done: shareDone } = useShare();
   const draft = useRef<AddDraft>(undefined);
   // A policy leads back to where it was opened: Settings, or Add for a link's first-time visitor.
   const cameFrom = useRef(model.screen);
@@ -249,7 +252,10 @@ export function App({ services }: { services: AnyRecallServices }) {
               draft={draft}
               link={saveLink.link}
               onLinkDone={saveLink.done}
+              share={share}
+              onShareDone={shareDone}
               onSaved={saved}
+              onFailed={setError}
             />
           )}
           {screen === 'settings' && <SettingsScreen model={model} />}

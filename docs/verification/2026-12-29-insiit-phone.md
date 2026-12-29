@@ -4,6 +4,8 @@ The task ([issue 81](https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hac
 
 **Result:** the tile and both Save buttons work on the phone, and every text that fits in a note arrived unchanged. One fault in the patch is fixed. One fault in AnyRecall is open: when it is installed on the home screen, a link from INSIIT throws away a note that is not saved yet. INSIIT's own source at `1b24e08` does not start, with or without the patch, and needs a fix of its own.
 
+**After this test**, on the same day, AnyRecall was changed to keep a started note when its page closes. That is tested in desktop Chromium, not yet on the phone; the results below are from before the change.
+
 ## Phone, computer and versions
 
 | What              | Version                                                                                       |
@@ -70,12 +72,12 @@ Chrome opens each link to an installed app in a new page and closes the page bef
 
 ### What was found
 
-| Found                                                                                                       | Outcome                                                                                            |
-| ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| INSIIT leaves an event's place empty when it has none, and the note then began with `Where:` and nothing    | Fixed in the patch, with a new test in `tests/app/insiit-patch.test.ts` that fails without the fix |
-| With AnyRecall installed, a link or the tile throws away a note that is not saved yet                       | Open: [issue 84](https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues/84)           |
-| INSIIT does not start                                                                                       | [startup-fix.patch](../integration/insiit/startup-fix.patch), for INSIIT's maintainers             |
-| A student who returns to INSIIT by switching apps, not with Back, leaves a tab open. Each save adds another | Not changed. Added to the limits in the [INSIIT guide](../integration/insiit/README.md)            |
+| Found                                                                                                       | Outcome                                                                                                                                  |
+| ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| INSIIT leaves an event's place empty when it has none, and the note then began with `Where:` and nothing    | Fixed in the patch, with a new test in `tests/app/insiit-patch.test.ts` that fails without the fix                                       |
+| With AnyRecall installed, a link or the tile throws away a note that is not saved yet                       | Changed after this test, to be repeated on the phone: [issue 84](https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues/84) |
+| INSIIT does not start                                                                                       | [startup-fix.patch](../integration/insiit/startup-fix.patch), for INSIIT's maintainers                                                   |
+| A student who returns to INSIIT by switching apps, not with Back, leaves a tab open. Each save adds another | Not changed. Added to the limits in the [INSIIT guide](../integration/insiit/README.md)                                                  |
 
 ## Not tried
 

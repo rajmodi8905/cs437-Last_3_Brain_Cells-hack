@@ -4,10 +4,11 @@
 import { createRef } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { AddDraft } from '../../src/app/addDraft';
 import type { CaptureService } from '../../src/app/services';
 import type { SaveLink } from '../../src/app/saveLink';
 import type { LibraryItem, SaveInput } from '../../src/shared';
-import { Add, type AddDraft } from '../../src/ui/Add';
+import { Add } from '../../src/ui/Add';
 
 afterEach(cleanup);
 
@@ -71,7 +72,7 @@ it('[S17] does not offer files again that are still being saved', async () => {
   expect(listed()).toEqual([]);
 });
 
-it('[S17] keeps captured text tied to its page, and text from a link to none', async () => {
+it('[S17] keeps captured text tied to its page, and a note away from it', async () => {
   const draft = newDraft();
   const first = open(draft);
   fireEvent.click(screen.getByRole('tab', { name: 'Webpage' }));
@@ -79,24 +80,48 @@ it('[S17] keeps captured text tied to its page, and text from a link to none', a
     fireEvent.change(screen.getByRole('textbox', { name: /Public webpage/ }), {
       target: { value: url },
     });
-  address(page.url);
-  fireEvent.click(screen.getByRole('button', { name: 'Capture' }));
-  await waitFor(() => expect(pageText().value).toBe(page.text));
+  const capture = async () => {
+    address(page.url);
+    fireEvent.click(screen.getByRole('button', { name: 'Capture' }));
+    await waitFor(() => expect(pageText().value).toBe(page.text));
+  };
+  await capture();
   first.unmount();
-  const captured = draft.current;
 
   // Another address after coming back: the first page's text must not be saved under it.
   const second = open(draft);
   expect(pageText().value).toBe(page.text);
   address('https://example.test/b');
   expect(pageText().value).toBe('');
+  // What the student has changed is their own, so another address leaves it.
+  await capture();
+  fireEvent.change(pageText(), { target: { value: `${page.text} My remarks` } });
+  address('https://example.test/b');
+  expect(pageText().value).toBe(`${page.text} My remarks`);
+  await capture();
   second.unmount();
 
-  // Text from a link replaces the captured text, and an address typed next leaves it alone.
-  draft.current = captured;
+  // Text from a link is a note. It leaves the captured page alone, no address changes it, and
+  // capturing a page does not either.
   open(draft, undefined, { title: 'Exam', text: 'Moved to 5 January.', truncated: false });
   fireEvent.click(screen.getByRole('button', { name: 'Use the new text' }));
   fireEvent.click(screen.getByRole('tab', { name: 'Webpage' }));
+  expect(pageText().value).toBe(page.text);
   address('https://example.test/c');
-  expect(pageText().value).toBe('Moved to 5 January.');
+  expect(pageText().value).toBe('');
+  await capture();
+  fireEvent.click(screen.getByRole('tab', { name: 'Note' }));
+  expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Note' }).value).toBe(
+    'Moved to 5 January.',
+  );
+});
+
+it('[S17] tells a screen what changes until that screen is closed', () => {
+  const draft = new AddDraft();
+  const told = vi.fn();
+  const close = draft.subscribe(told);
+  draft.write({ text: 'A note' });
+  close();
+  draft.write({ text: 'A longer note' });
+  expect(told).toHaveBeenCalledTimes(1);
 });

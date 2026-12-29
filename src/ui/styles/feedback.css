@@ -18,6 +18,16 @@
   color: var(--bad);
   font-weight: 500;
 }
+/* A long text wraps; the buttons beside it do not. */
+.notice > .text-button {
+  flex: none;
+}
+@media (min-width: 641px) {
+  .notice > .button-row {
+    flex: none;
+    align-items: center;
+  }
+}
 /* The raw text behind a plain error, kept for a bug report. */
 .error-detail {
   margin-top: 6px;

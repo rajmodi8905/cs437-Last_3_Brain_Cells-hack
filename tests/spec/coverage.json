@@ -1231,7 +1231,7 @@
     },
     {
       "id": "S17",
-      "scope": "A link from another app fills in a note as plain text within the limits, asks before replacing a started one, saves only when asked, and sends its text nowhere",
+      "scope": "A link from another app fills in a note as plain text within the limits, asks before replacing a started one, saves only when asked, and sends its text nowhere; a started note outlives its page",
       "tests": [
         {
           "suite": "fast",
@@ -1261,11 +1261,6 @@
         {
           "suite": "fast",
           "file": "tests/app/save-link.test.tsx",
-          "title": "[S17] keeps the text through the welcome dialog and a look at the policies"
-        },
-        {
-          "suite": "fast",
-          "file": "tests/app/save-link.test.tsx",
           "title": "[S17] keeps the files a student chose when a link opens"
         },
         {
@@ -1290,6 +1285,21 @@
         },
         {
           "suite": "fast",
+          "file": "tests/app/save-link.test.tsx",
+          "title": "[S17] keeps the text through the welcome dialog and a look at the policies"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/save-link.test.tsx",
+          "title": "[S17] the library says what a save left behind, and it is still on Add"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/save-link.test.tsx",
+          "title": "[S17] holds a share from another app until it is used, and offers it once"
+        },
+        {
+          "suite": "fast",
           "file": "tests/app/add-draft.test.tsx",
           "title": "[S17] leaves only the unsaved files selected when a batch stops halfway"
         },
@@ -1301,7 +1311,12 @@
         {
           "suite": "fast",
           "file": "tests/app/add-draft.test.tsx",
-          "title": "[S17] keeps captured text tied to its page, and text from a link to none"
+          "title": "[S17] keeps captured text tied to its page, and a note away from it"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/add-draft.test.tsx",
+          "title": "[S17] tells a screen what changes until that screen is closed"
         },
         {
           "suite": "fast",
@@ -1329,6 +1344,246 @@
           "title": "[S17] leaves out the place of an INSIIT event that has none"
         },
         {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] brings a started note back when its page has closed, and a link asks before replacing it"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] keeps nothing of a link until the student changes or saves its text"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] waits a moment for the page a link replaced, and leaves an open page its note"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] leaves an earlier note for the next visit when the student has already left Add"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] shows the latest note first, and the one before it on the next visit to Add"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] gives the latest note a moment to lose its page before it shows an older one"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] does not put an earlier note over what the student is writing"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] an earlier note waits while a snapshot is being read"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] an earlier note waits while files are named that have to be chosen again"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] keeps the copy until the save is done, also when the student leaves Add meanwhile"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] says so when a save fails after the student has left Add, and keeps the text there"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] a failed save stays with this page, also without storage"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] takes no changes while it is saving"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] keeps a link waiting when the student leaves Add before the save is done"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] saves one tab and leaves what is on another one, also for the next page"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] each tab has its own title and text, and is saved with them"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] a title typed before anything else goes along to the tab it is for"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] a title stays with what it was typed for"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] the title of a missing file waits for that file"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] a captured or imported page replaces no title, no note and nothing typed for another"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] names the files that have to be chosen again, without those already saved"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] names missing files also while a link asks, and after its text has taken over"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] brings a captured page back with its address, and opens where there is something to see"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] brings back what was started, also if it is only a title (Files)"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] brings back what was started, also if it is only a title (Note)"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] brings back what was started, also if it is only a title (Webpage)"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] brings back what was started, also if it is only an address (Webpage)"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] brings back what was started, also if it is only the text of a page (Webpage)"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] forgets a note the student discards or empties"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] discards what was typed and forgets a file with a button of its own"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] asks for each missing file once, and never for one that cannot be saved"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] shows a save that is still running when the student is back on Add"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] goes on with files and folders while the student looks at another screen"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] adds files picked in the browser’s own window, whichever tab is open by then"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] a link’s text takes its own tab only, and says nothing that is not true"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] a share asks before it replaces a started note, and gets its turn after a save"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] a shared page fills in Webpage only, and is not the student’s own yet"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] a share waits while the student looks at another screen"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] says once that a share is no longer there (used)"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] says once that a share is no longer there (blocked)"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] says it where the student is when shared files do not fit, and keeps them on Add"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] each notice goes with the text it is about"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] does nothing else while a page is being read, and keeps it"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] keeps what a folder brings while a save is running"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] a saved note leaves the files beside it as they are, and says nothing else of them"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] shared files take the place of chosen ones only when the student says so"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] full, unreadable or blocked storage never gets in the way"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] a storage that refuses to delete stops neither Add nor a link"
+        },
+        {
           "suite": "browser",
           "file": "tests/e2e/save-link.spec.ts",
           "title": "[S17] a link from another app fills in a note, sends its text nowhere and saves only when asked"
@@ -1342,6 +1597,46 @@
           "suite": "browser",
           "file": "tests/e2e/save-link.spec.ts",
           "title": "[S17] on a phone, a link shows its note over an open original, and a started note survives the INSIIT tile"
+        },
+        {
+          "suite": "browser",
+          "file": "tests/e2e/started-note.spec.ts",
+          "title": "[S17] a started note outlives its page: the INSIIT tile leaves it on Add, and a link asks first"
+        },
+        {
+          "suite": "browser",
+          "file": "tests/e2e/started-note.spec.ts",
+          "title": "[S17] each open tab keeps its own started note, and none is lost when they close"
+        },
+        {
+          "suite": "browser",
+          "file": "tests/e2e/started-note.spec.ts",
+          "title": "[S17] a started note survives a reload, is sent nowhere, and leaves no copy once saved"
+        },
+        {
+          "suite": "browser",
+          "file": "tests/e2e/started-note.spec.ts",
+          "title": "[S17] files chosen before the page closed are named until they are here again"
+        },
+        {
+          "suite": "browser",
+          "file": "tests/e2e/started-note.spec.ts",
+          "title": "[S17] a save takes only what was saved off Add, and the library says what is left"
+        },
+        {
+          "suite": "browser",
+          "file": "tests/e2e/started-note.spec.ts",
+          "title": "[S17] a share to the installed app does not replace a started note without asking"
+        },
+        {
+          "suite": "browser",
+          "file": "tests/e2e/started-note.spec.ts",
+          "title": "[S17] a double click on “Keep what I started” lets nothing go"
+        },
+        {
+          "suite": "browser",
+          "file": "tests/e2e/started-note.spec.ts",
+          "title": "[S17] what Add says about an earlier note fits a phone and can be reached"
         }
       ],
       "remaining": []

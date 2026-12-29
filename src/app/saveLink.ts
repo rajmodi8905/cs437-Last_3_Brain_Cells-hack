@@ -47,7 +47,8 @@ export function useSaveLink() {
     const read = () => {
       const found = readSaveLink(location.hash);
       if (!found) return;
-      // Used once: reloading shows an empty Add screen. `from` is the entry reader's to remove.
+      // Used once: a reload keeps nothing of it, unless the student changed or saved the text
+      // (see unsavedNote.ts). `from` is the entry reader's to remove.
       const rest = addValues(location.hash);
       rest.delete('title');
       rest.delete('text');

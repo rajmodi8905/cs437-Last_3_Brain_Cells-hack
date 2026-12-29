@@ -393,9 +393,9 @@ export function useAnyRecall(services: AnyRecallServices) {
   const saved = (savedItems: LibraryItem[], warning?: string, stay = false) => {
     setFilter(undefined);
     setStatusFilter('');
-    // The warning belongs to the screen this save leads to.
-    if (warning) fail(warning, stay ? 'add' : 'library');
-    else setError('');
+    // Add's own words, with the names of files, so nothing in it is taken for a technical text.
+    // It belongs to the screen this save leads to.
+    setScreenError(warning ? { message: warning, screen: stay ? 'add' : 'library' } : NO_ERROR);
     notify(
       `${savedItems.length === 1 ? 'Saved locally' : `${savedItems.length} items saved locally`}. ${engine.ready ? 'Processing for search.' : 'Set up offline search when you are ready.'}`,
     );
