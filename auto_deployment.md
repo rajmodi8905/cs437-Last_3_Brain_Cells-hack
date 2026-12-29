@@ -1,10 +1,6 @@
 # AnyRecall automated Azure deployment
 
-**The Azure pilot ended on 6 December 2026, so a release can no longer succeed.** `pilot/deploy/deploy-release.sh` refuses any date after the deadline, and the VM is off. Automatic deployment was still switched on when this was checked on 26 December: each merge to `main` publishes a new image and then fails at the VM step. Nothing else is affected. To stop it, set the repository variable to anything but `true`:
-
-```sh
-gh variable set PILOT_AUTO_DEPLOY_ENABLED --body false
-```
+**The Azure pilot ended on 6 December 2026, so a release can no longer succeed.** `pilot/deploy/deploy-release.sh` refuses any date after the deadline, and the VM is off. Automatic deployment has been switched off since 29 December 2026: the repository variable `PILOT_AUTO_DEPLOY_ENABLED` is `false`, so a merge to `main` publishes no image and starts no release.
 
 The rest of this page describes the pipeline as it ran. For a server without Azure, see [campus-hosting.md](docs/pilot/campus-hosting.md).
 
