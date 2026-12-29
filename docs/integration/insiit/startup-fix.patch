@@ -1,0 +1,31 @@
+diff --git a/src/core/navigation/RootNavigator.tsx b/src/core/navigation/RootNavigator.tsx
+index 93477a0..194dd85 100644
+--- a/src/core/navigation/RootNavigator.tsx
++++ b/src/core/navigation/RootNavigator.tsx
+@@ -41,13 +41,6 @@ export default function RootNavigator() {
+     const { colors, isDark, typography } = useTheme();
+     const navigationRef = useRef<any>(null);
+     const pendingEventRedirect = useRef(false);
+-    const data = notification.request.content.data;
+-    const announcementId = data?.announcement_id ?? data?.announcementId;
+-    if (data?.kind === 'announcement' || announcementId !== undefined) {
+-        navigationRef.current?.navigate('Announcements');
+-        Notifications.clearLastNotificationResponse();
+-        return;
+-    }
+ 
+     useEffect(() => {
+         void import('@/features/notifications/services/notificationService')
+@@ -60,6 +53,12 @@ export default function RootNavigator() {
+ 
+         const openDestination = (notification: Notifications.Notification) => {
+             const data = notification.request.content.data;
++            const announcementId = data?.announcement_id ?? data?.announcementId;
++            if (data?.kind === 'announcement' || announcementId !== undefined) {
++                navigationRef.current?.navigate('Announcements');
++                Notifications.clearLastNotificationResponse();
++                return;
++            }
+             const eventId = data?.event_id ?? data?.eventId;
+             if (eventId !== undefined && eventId !== null) {
+                 setPendingPushEvent(String(eventId));

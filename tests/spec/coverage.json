@@ -1324,6 +1324,11 @@
           "title": "[S17] passes on only what INSIIT shows of an event"
         },
         {
+          "suite": "fast",
+          "file": "tests/app/insiit-patch.test.ts",
+          "title": "[S17] leaves out the place of an INSIIT event that has none"
+        },
+        {
           "suite": "browser",
           "file": "tests/e2e/save-link.spec.ts",
           "title": "[S17] a link from another app fills in a note, sends its text nowhere and saves only when asked"

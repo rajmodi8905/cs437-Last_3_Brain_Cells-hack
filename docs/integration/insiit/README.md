@@ -43,10 +43,19 @@ On INSIIT commit `1b24e08` (19 December 2026):
 - The three changed screens, with INSIIT's own theme, were rendered in desktop Chromium through `react-native-web` with native modules replaced by stand-ins. Each button opened AnyRecall with exactly the text shown, including `&`, `#`, `₹` and Hindi. The pictures above come from there.
 - `tests/app/insiit-patch.test.ts` runs the patch's link code against AnyRecall's link reader on every CI run.
 
-**Not checked:** the patch has not run on a phone or inside a real INSIIT build.
+On 29 December 2026 it ran in a real INSIIT build on a phone (moto g85 5G, Android 16, Chrome 159), with INSIIT's start fixed as described below. The tile and both Save buttons work, also in airplane mode, with the largest system text and in INSIIT's dark theme. Notes with symbols, Hindi, Gujarati, emoji and up to 19,000 characters arrived unchanged. [All steps and results](../../verification/2026-12-29-insiit-phone.md).
+
+**Open fault:** when AnyRecall is installed on the home screen, a link from INSIIT throws away a note in AnyRecall that is not saved yet ([issue 84](https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues/84)).
+
+**Not checked:** Google's own sign-in page, a release build of INSIIT, and an iPhone.
+
+## INSIIT needs a fix to start
+
+At `1b24e08` INSIIT stops with an error before its first screen, with or without this patch: `RootNavigator.tsx`, line 44, uses a notification that is not there. [startup-fix.patch](startup-fix.patch) moves those lines to where a tapped notification is handled. It is separate from the AnyRecall patch, and `git apply` takes the two in either order.
 
 ## Limits
 
+- Each link opens a new browser tab. Back closes it and returns to INSIIT; a student who switches apps instead leaves the tab open.
 - An announcement's image is not saved, only its text.
 - If AnyRecall is installed, Android may open the link in the installed app or in the default browser. They share one library when AnyRecall was installed from that browser.
 - On an iPhone, AnyRecall added to the Home Screen has [its own storage, apart from Safari's](https://webkit.org/tracking-prevention/). A note saved in Safari is not in that library unless Auto-sync is on in both. INSIIT supports Android today.

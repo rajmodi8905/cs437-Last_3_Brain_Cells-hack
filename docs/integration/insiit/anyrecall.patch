@@ -55,7 +55,7 @@ index b542b88..9a6120b 100644
                          ))
                      )}
 diff --git a/src/features/events/components/EventDetailModal.tsx b/src/features/events/components/EventDetailModal.tsx
-index 776580c..bb82551 100644
+index 776580c..6568330 100644
 --- a/src/features/events/components/EventDetailModal.tsx
 +++ b/src/features/events/components/EventDetailModal.tsx
 @@ -9,6 +9,8 @@ import {
@@ -67,14 +67,19 @@ index 776580c..bb82551 100644
  import SheetModal from '@shared/components/SheetModal';
  import { Event } from '../services/searchTypes';
  
-@@ -84,6 +86,17 @@ const EventDetailModal = ({ visible, event, onClose, onToggleReminder, isReminde
+@@ -84,6 +86,22 @@ const EventDetailModal = ({ visible, event, onClose, onToggleReminder, isReminde
                          </TouchableOpacity>
                      )}
  
 +                    <SaveToAnyRecall
 +                        title={event.title}
 +                        text={[
-+                            `Where: ${event.venue}\nWhen: ${formatBackendDate(event.startDateTime)}, ${event.time}`,
++                            [
++                                event.venue && `Where: ${event.venue}`,
++                                `When: ${formatBackendDate(event.startDateTime)}, ${event.time}`,
++                            ]
++                                .filter(Boolean)
++                                .join('\n'),
 +                            event.description,
 +                            'INSIIT event',
 +                        ]

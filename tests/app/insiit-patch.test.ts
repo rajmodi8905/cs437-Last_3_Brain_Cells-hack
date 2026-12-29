@@ -146,3 +146,15 @@ it.each([
   const { props } = render(item, (date: number) => `date ${date}`, 'button');
   expect(props).toEqual({ title: 'Fest', text });
 });
+
+it('[S17] leaves out the place of an INSIIT event that has none', () => {
+  const file = 'src/features/events/components/EventDetailModal.tsx';
+  const button = /<SaveToAnyRecall[\s\S]*?\/>/.exec(added(file))![0];
+  const { render } = load<{
+    render(...given: unknown[]): React.ReactElement<{ text: string }>;
+  }>(`export const render = (event, formatBackendDate, SaveToAnyRecall) => (${button});`);
+  // INSIIT turns a missing address into an empty text.
+  const event = { title: 'Fest', venue: '', startDateTime: 2, time: '6 pm', description: '' };
+  const { props } = render(event, (date: number) => `date ${date}`, 'button');
+  expect(props.text).toBe('When: date 2, 6 pm\n\nINSIIT event');
+});
