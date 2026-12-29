@@ -33,7 +33,8 @@ function open(
 const newDraft = () => createRef<AddDraft | undefined>() as React.RefObject<AddDraft | undefined>;
 const choose = (...files: File[]) =>
   fireEvent.change(screen.getByLabelText('Choose files to save'), { target: { files } });
-const listed = () => screen.queryAllByRole('button', { name: /^Remove / }).map((b) => b.ariaLabel);
+const listed = () =>
+  screen.queryAllByRole('button', { name: /^Remove .+\./ }).map((b) => b.ariaLabel);
 const submit = () =>
   fireEvent.submit(screen.getByRole('button', { name: 'Save locally' }).closest('form')!);
 const pageText = () =>

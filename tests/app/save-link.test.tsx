@@ -280,7 +280,7 @@ it('[S17] the library says what a save left behind, and it is still on Add', asy
   fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
   await choose('application/pdf', 'one.pdf', 'two.pdf', 'three.pdf');
   const listed = () =>
-    screen.queryAllByRole('button', { name: /^Remove / }).map((b) => b.ariaLabel);
+    screen.queryAllByRole('button', { name: /^Remove .+\./ }).map((b) => b.ariaLabel);
   saveLocally();
   await waitFor(() => expect(window.location.hash).toBe('#/library'));
   await follow();

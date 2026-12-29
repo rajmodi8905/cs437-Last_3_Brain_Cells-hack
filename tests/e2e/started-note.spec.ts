@@ -14,12 +14,16 @@ const question = (page: Page) => page.getByRole('status').filter({ hasText: 'is 
 const earlier = (page: Page) =>
   page.getByRole('status').filter({ hasText: 'started this earlier' });
 const missing = (page: Page) => page.getByRole('status').filter({ hasText: 'chosen earlier' });
-/** Everything the app keeps of unsaved notes, whichever page wrote it. */
+/** Everything the app keeps of unsaved notes, whichever page wrote it. Files by their names. */
 const stored = (page: Page) =>
   page.evaluate(() =>
     Object.keys(localStorage)
       .filter((key) => key.includes('unsaved'))
-      .map((key) => JSON.parse(localStorage.getItem(key)!) as { text: string; files: string[] }),
+      .map((key) => JSON.parse(localStorage.getItem(key)!))
+      .map(({ text, files }: { text: string; files: { name: string }[] }) => ({
+        text,
+        files: files.map(({ name }) => name),
+      })),
   );
 
 /** A new page of the same browser, as each link gets in the installed app. */
@@ -223,6 +227,47 @@ test('[S17] a save takes only what was saved off Add, and the library says what 
   await expect(note(next)).toHaveValue(mine);
 });
 
+test('[S17] what a save left behind is said where the student sees it', async ({ context }) => {
+  const page = await open(context, '/#/add');
+  await page.setViewportSize({ width: 360, height: 400 });
+  // The browser says how much room is left when the test asks it to. A second file never fits.
+  await page.evaluate(() => {
+    const asked: ((estimate: StorageEstimate) => void)[] = [];
+    navigator.storage.estimate = () => new Promise((done) => asked.push(done));
+    addEventListener('answer', (e) => {
+      for (const done of asked.splice(0)) done({ quota: (e as CustomEvent).detail, usage: 0 });
+    });
+    let originals = 0;
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function (...args) {
+      if (this.name === 'originals' && ++originals > 1)
+        throw new DOMException('Full.', 'QuotaExceededError');
+      return add.apply(this, args);
+    };
+  });
+  const go = (screen: string) =>
+    page.getByLabel('Mobile navigation').getByRole('link', { name: screen }).click();
+  /** Saves, and is at the end of another screen by the time the browser answers. */
+  const saveAndRead = async (screen: string, room: number) => {
+    await page.getByRole('button', { name: 'Save locally' }).click();
+    await go(screen);
+    const heading = page.getByRole('heading', { level: 1 });
+    await expect(heading).not.toHaveText('Add to your library');
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    await expect(heading).not.toBeInViewport();
+    await page.evaluate((detail) => dispatchEvent(new CustomEvent('answer', { detail })), room);
+  };
+  const alert = page.getByRole('alert');
+  await choose(page, 'one.pdf', 'two.pdf');
+  await saveAndRead('Settings', 1);
+  await expect(alert).toContainText(/^What you were saving on Add is not saved yet\. These files/);
+  await expect(alert).toBeInViewport();
+  await go('Add');
+  await saveAndRead('Library', 1e9);
+  await expect(alert).toContainText('Stopped at two.pdf. 1 remaining file(s) were not saved.');
+  await expect(alert).toBeInViewport();
+});
+
 test('[S17] a share to the installed app does not replace a started note without asking', async ({
   context,
 }) => {
@@ -271,7 +316,7 @@ test('[S17] a double click on “Keep what I started” lets nothing go', async 
   expect(await stored(page)).toMatchObject([{ text: mine, files: ['scan.pdf'] }]);
 });
 
-test('[S17] what Add says about an earlier note fits a phone and can be reached', async ({
+test('[S17] what Add says about an earlier note fits a phone and half a screen, and can be reached', async ({
   context,
 }) => {
   const first = await open(context, '/#/add');
@@ -287,7 +332,7 @@ test('[S17] what Add says about an earlier note fits a phone and can be reached'
   ] as const) {
     const page = await open(context, address);
     const [[shot, names]] = Object.entries(shown);
-    for (const width of [1440, 360]) {
+    for (const width of [1440, 680, 360]) {
       await page.setViewportSize({ width, height: 800 });
       for (const name of names) {
         const button = page.getByRole('button', { name });
@@ -303,6 +348,8 @@ test('[S17] what Add says about an earlier note fits a phone and can be reached'
 /** Nothing is cut off at the side, and nothing gets in the way of assistive technology. */
 async function check(page: Page, shot: string) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  for (const text of await page.locator('.notice > span:not(.button-row)').all())
+    expect((await text.boundingBox())!.width).toBeGreaterThan(200);
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
     .analyze();

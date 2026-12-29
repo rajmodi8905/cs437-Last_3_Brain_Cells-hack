@@ -6,7 +6,13 @@
 import { fileProblem, sameFile } from './fileCheck';
 import { folderName, sortFolder, type SkippedFile } from './folderFiles';
 import type { SharedDraft } from './shareTarget';
-import { UnsavedCopy, type Tab, type UnsavedNote, type Words } from './unsavedNote';
+import {
+  UnsavedCopy,
+  type ChosenFile,
+  type Tab,
+  type UnsavedNote,
+  type Words,
+} from './unsavedNote';
 
 /**
  * What one added folder brought in, shown as a summary above the file list. The summary is
@@ -31,10 +37,14 @@ export interface Offer extends SharedDraft {
 interface Earlier {
   /** The tabs with something that was typed or captured there. */
   started: Tab[];
-  /** Names of the files chosen there and not chosen again since. */
-  files: string[];
-  /** The title of a single one. It waits with its name. */
-  title: string;
+  /** The files chosen there and not chosen again since. */
+  files: ChosenFile[];
+}
+/** Said about what has just come to a tab, for as long as it is there. */
+interface Notice {
+  text: string;
+  /** Without one, it is about nothing here. */
+  tab?: Tab;
 }
 export interface AddState {
   words: Words;
@@ -42,7 +52,7 @@ export interface AddState {
   /** Those of them that the running save has put in the library so far. */
   saved: File[];
   folderNotes: FolderNote[];
-  shareNotice: string;
+  shareNotice?: Notice;
   linkNotice: string;
   /** What a link or a share filled in, by tab. Not the student's own until changed or saved. */
   filled: { [tab in Tab]?: Offer };
@@ -76,7 +86,7 @@ export const inUse = (words: Words, files: File[]) =>
     (tab) => (tab === 'file' && files.length > 0) || written(words, tab),
   );
 /** Opens another tab when there is nothing to see on this one. `missing` files are named on any. */
-export const openTab = (words: Words, files: File[], missing: string[]): Words => ({
+export const openTab = (words: Words, files: File[], missing: ChosenFile[]): Words => ({
   ...words,
   tab: inUse(words, files)[0] ?? (missing.length ? 'file' : words.tab),
 });
@@ -97,50 +107,74 @@ function untouched({ words, files, filled }: AddState, tab: Tab) {
   return same && files.length === offer.files.length && files.every((f) => offer.files.includes(f));
 }
 
+/** What is left on Add if the running save stops now: all but the files it has saved. */
+export function unsaved({ words, files, saved }: AddState) {
+  if (!saved.length) return { words, files };
+  // A title typed before there were several files was for the first one.
+  return {
+    words: { ...words, ...EMPTY.file },
+    files: files.filter((file) => !saved.includes(file)),
+  };
+}
+
 /** What the browser keeps for the next page, or nothing if there is nothing to keep. */
 function noteOf(state: AddState): UnsavedNote | undefined {
-  const { saved, earlier } = state;
-  const words = { ...state.words };
-  let { files } = state;
+  const left = unsaved(state);
+  const words = { ...left.words };
+  let { files } = left;
   for (const tab of TABS) {
     if (!untouched(state, tab)) continue;
     Object.assign(words, EMPTY[tab]);
     if (tab === 'file') files = [];
   }
   // A file that cannot be saved is not worth choosing again.
-  const names = files
-    .filter((file) => !saved.includes(file) && !fileProblem(file))
-    .map((file) => file.name);
-  names.push(...(earlier?.files ?? []));
-  words.fileTitle ||= earlier?.title ?? '';
-  return names.length || inUse(words, []).length ? { ...words, files: names } : undefined;
+  const chosen = files.filter((file) => !fileProblem(file));
+  // The title is for a single file, and stays with it.
+  const title = chosen.length === 1 ? words.fileTitle : '';
+  if (chosen.length) words.fileTitle = '';
+  const all = chosen.map(({ name, size }): ChosenFile => ({ name, size, title }));
+  all.push(...(state.earlier?.files ?? []));
+  return all.length || inUse(words, []).length ? { ...words, files: all } : undefined;
 }
 
 /** Lets go of what a change has made untrue. */
 function settled(state: AddState): AddState {
-  const { words, earlier } = state;
-  // The student has cleared the text it is about, or saved it.
-  const linkNotice = written(words, 'note') ? state.linkNotice : '';
-  if (!earlier) return { ...state, linkNotice };
-  // What is written on an emptied tab next was not started earlier.
-  const started = earlier.started.filter((tab) => written(words, tab));
-  if (earlier.files.length) return { ...state, linkNotice, earlier: { ...earlier, started } };
-  // The file is here again, and so is its title.
-  const fileTitle = words.fileTitle || earlier.title;
+  const { words, files, earlier, shareNotice } = state;
+  // The student has cleared what it is about, or saved it.
+  const gone = (tab?: Tab) => !!tab && !inUse(words, files).includes(tab);
   return {
     ...state,
-    linkNotice,
-    words: { ...words, fileTitle },
-    earlier: { started, files: [], title: '' },
+    linkNotice: gone('note') ? '' : state.linkNotice,
+    shareNotice: gone(shareNotice?.tab) ? undefined : shareNotice,
+    // What is written on an emptied tab next was not started earlier.
+    earlier: earlier && {
+      ...earlier,
+      started: earlier.started.filter((tab) => written(words, tab)),
+    },
   };
 }
 
-/** An earlier page's files that are here now are not missing any more. */
-function chosenAgain(earlier: Earlier | undefined, added: File[]) {
-  if (!earlier) return undefined;
-  const files = [...earlier.files];
-  for (const { name } of added) if (files.includes(name)) files.splice(files.indexOf(name), 1);
-  return { ...earlier, files };
+/** What changes when these files come to Files, beside those that are there. */
+function withFiles(
+  { words, earlier }: Pick<AddState, 'words' | 'earlier'>,
+  added: File[],
+  there: File[] = [],
+) {
+  const files = [...there, ...added];
+  if (!earlier) return { files };
+  // One that is here again is not missing any more. The name alone does not tell: browsers give
+  // each pasted screenshot the same.
+  const missing = [...earlier.files];
+  const back = added.flatMap(({ name, size }) => {
+    const i = missing.findIndex((file) => file.name === name && file.size === size);
+    return i < 0 ? [] : missing.splice(i, 1);
+  });
+  const title = files.length === 1 ? back[0]?.title : '';
+  return {
+    files,
+    words: { ...words, fileTitle: words.fileTitle || title || '' },
+    earlier: { ...earlier, files: missing },
+  };
 }
 
 export class AddDraft {
@@ -149,7 +183,6 @@ export class AddDraft {
     files: [],
     saved: [],
     folderNotes: [],
-    shareNotice: '',
     linkNotice: '',
     filled: {},
     busy: false,
@@ -173,7 +206,7 @@ export class AddDraft {
   get started() {
     return inUse(this.state.words, this.state.files).length > 0;
   }
-  /** Names of files that were chosen on an earlier page and have to be chosen again. */
+  /** Files that were chosen on an earlier page and have to be chosen again. */
   get missing() {
     return this.state.earlier?.files ?? [];
   }
@@ -191,7 +224,12 @@ export class AddDraft {
   /** The student looks at another screen. Only what is said about something here is said again. */
   leave() {
     this.screen = undefined;
-    this.change({ error: '', ...(!this.started && { shareNotice: '', folderNotes: [] }) });
+    const { shareNotice, folderNotes } = this.state;
+    this.change({
+      error: '',
+      shareNotice: shareNotice?.tab && shareNotice,
+      folderNotes: this.started ? folderNotes : [],
+    });
   }
 
   write(part: Partial<Words>) {
@@ -212,13 +250,13 @@ export class AddDraft {
 
   /** Adds to the selection. The same file picked again is listed once. */
   addFiles(added: File[]) {
-    const { files, earlier } = this.state;
+    const { files } = this.state;
     const fresh = added.filter(
       (file, i) =>
         !files.some((kept) => sameFile(kept, file)) &&
         !added.slice(0, i).some((other) => sameFile(other, file)),
     );
-    this.change({ files: [...files, ...fresh], earlier: chosenAgain(earlier, fresh) });
+    this.change(withFiles(this.state, fresh, files));
   }
 
   /** Adds a folder's files that can be saved; the rest are listed as skipped, with reasons. */
@@ -237,16 +275,16 @@ export class AddDraft {
 
   /** Puts what a link or a share brought on its tab. What is on the others stays. */
   fill(offer: Offer) {
-    const { words, filled, earlier } = this.state;
+    const { filled, earlier } = this.state;
     const { tab } = offer;
+    const now = {
+      words: { ...this.state.words, ...wordsOf(offer), tab },
+      earlier: earlier && { ...earlier, started: earlier.started.filter((other) => other !== tab) },
+    };
     this.change({
-      words: { ...words, ...wordsOf(offer), tab },
-      ...(tab === 'file' && { files: offer.files, folderNotes: [] }),
+      ...now,
+      ...(tab === 'file' && { ...withFiles(now, offer.files), folderNotes: [] }),
       filled: { ...filled, [tab]: offer },
-      earlier: chosenAgain(
-        earlier && { ...earlier, started: earlier.started.filter((other) => other !== tab) },
-        offer.files,
-      ),
       error: '',
     });
   }
@@ -254,13 +292,10 @@ export class AddDraft {
   /** Brings back what was started on a page that has closed, or leaves it for another visit. */
   bringBack({ files, ...words }: UnsavedNote, copy: UnsavedCopy) {
     if (!this.vacant) return false;
-    // It waits with the name of its file, so that it does not end up on anything else.
-    const title = files.length === 1 ? words.fileTitle : '';
-    if (files.length) words.fileTitle = '';
     this.copy = copy;
     this.change({
       words: openTab(words, [], files),
-      earlier: { started: inUse(words, []), files, title },
+      earlier: { started: inUse(words, []), files },
     });
     return true;
   }

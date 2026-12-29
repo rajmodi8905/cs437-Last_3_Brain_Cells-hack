@@ -12,7 +12,7 @@ import type { SaveLink } from '../../src/app/saveLink';
 import type { CaptureService } from '../../src/app/services';
 import { storeShare } from '../../src/app/shareTarget';
 import { useShare } from '../../src/app/useShare';
-import type { LibraryItem, SaveInput } from '../../src/shared';
+import { AppOperationError, type LibraryItem, type SaveInput } from '../../src/shared';
 import { Add } from '../../src/ui/Add';
 
 type Run = (lock: Lock | null) => unknown;
@@ -105,17 +105,23 @@ afterEach(() => {
 
 const exam: SaveLink = { title: 'Exam', text: 'Moved to 5 January.', truncated: false };
 const site = { url: 'https://example.test/a', title: 'Page A', text: 'Text of page A' };
+const other = { url: 'https://example.test/b', title: 'Page B', text: 'Text of page B' };
 const pdf = (name: string) => new File([`%PDF-1.4 ${name}`], name, { type: 'application/pdf' });
 const item = { id: 'saved' } as LibraryItem;
 const plain = (name: string) => new File(['x'], name, { type: 'text/plain' });
 const EARLIER = 'You started this earlier and have not saved it yet.';
 const missing = (name: string) => `“${name}” was chosen earlier but not saved. Choose it again.`;
 
-/** What the browser keeps of unsaved notes. */
+/** What the browser keeps of unsaved notes, with the names and the titles of the files. */
 const stored = () =>
   Object.keys(storage)
     .filter((name) => name.startsWith('anyrecall:unsaved:'))
-    .map((name) => JSON.parse(storage.getItem(name)!));
+    .map((name) => JSON.parse(storage.getItem(name)!))
+    .map(({ files, ...note }: { text: string; files: { name: string; title: string }[] }) => ({
+      ...note,
+      files: files.map(({ name }) => name),
+      titles: files.map(({ title }) => title),
+    }));
 const wait = (ms = 20) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
 /** Pasted while the student is in no field. */
 const paste = (text: string, ...files: File[]) =>
@@ -193,7 +199,10 @@ function openPage({ link, save = async () => item }: { link?: SaveLink; save?: S
   const onFailed = vi.fn();
   const onLinkDone = vi.fn();
   const capture = {
-    captureWebpage: async () => ({ ...site, truncated: true }),
+    captureWebpage: async (url: string) => ({
+      ...(url === other.url ? other : site),
+      truncated: true,
+    }),
     extractHtml: (text: string) => ({ title: 'Snapshot', text, truncated: /^A long/.test(text) }),
     validateWebUrl: (url: string) => new URL(url),
   } as unknown as CaptureService;
@@ -266,7 +275,7 @@ function openPage({ link, save = async () => item }: { link?: SaveLink; save?: S
     save: () => fireEvent.submit(on.getByRole('button', { name: 'Save locally' }).closest('form')!),
     /** The files on the form. */
     listed: () =>
-      on.queryAllByRole('button', { name: /^Remove / }).map((b) => b.ariaLabel!.slice(7)),
+      on.queryAllByRole('button', { name: /^Remove .+\./ }).map((b) => b.ariaLabel!.slice(7)),
     openTab: () => on.getAllByRole('tab').find((t) => t.ariaSelected === 'true')!.textContent,
     /** The student looks at another screen of the same page. */
     leave,
@@ -754,8 +763,8 @@ it('[S17] each tab has its own title and text, and is saved with them', async ()
   await waitFor(() =>
     expect(stored()).toMatchObject([
       {
-        fileTitle: 'Whiteboard photo',
         files: ['photo.pdf'],
+        titles: ['Whiteboard photo'],
         title: 'Lab report',
         text: 'My own words',
         url: site.url,
@@ -913,7 +922,7 @@ it('[S17] the title of a missing file waits for that file', async () => {
     const first = openPage();
     first.choose(scan);
     first.type(/^Title/, 'Whiteboard');
-    await waitFor(() => expect(stored()).toMatchObject([{ fileTitle: 'Whiteboard' }]));
+    await waitFor(() => expect(stored()).toMatchObject([{ titles: ['Whiteboard'] }]));
     first.close();
     const next = openPage({ save, link });
     await next.on.findByText(missing('scan.pdf'));
@@ -927,7 +936,7 @@ it('[S17] the title of a missing file waits for that file', async () => {
   const second = await nextPage();
   paste('Pasted');
   expect([second.note(), second.value(/^Title/)]).toEqual(['Pasted', '']);
-  expect(stored()).toMatchObject([{ title: '', fileTitle: 'Whiteboard', files: ['scan.pdf'] }]);
+  expect(stored()).toMatchObject([{ title: '', files: ['scan.pdf'], titles: ['Whiteboard'] }]);
   second.save();
   await waitFor(() =>
     expect(save).toHaveBeenLastCalledWith({ kind: 'note', text: 'Pasted', title: '' }),
@@ -939,15 +948,18 @@ it('[S17] the title of a missing file waits for that file', async () => {
   await waitFor(() => expect(save.mock.lastCall![0].title).toBe('Whiteboard'));
   second.close();
 
-  // Nor to another file. A link's text has a place of its own, so it does not ask.
+  // Nor to another file of the same size. A link's text has a place of its own, so it does not ask.
   const third = await nextPage(exam);
-  third.choose(pdf('other.pdf'));
+  const other = pdf('copy.pdf');
+  expect(other.size).toBe(scan.size);
+  third.choose(other);
   expect(third.value(/^Title/)).toBe('');
+  third.on.getByText(missing('scan.pdf'));
   third.type(/^Title/, 'For the other');
   third.choose(scan);
   await third.press('Remove scan.pdf');
   expect(third.value(/^Title/)).toBe('For the other');
-  await third.press('Remove other.pdf');
+  await third.press('Remove copy.pdf');
   third.type(/^Title/, '');
   third.tab('Note');
   expect(third.note()).toBe(exam.text);
@@ -979,8 +991,75 @@ it('[S17] the title of a missing file waits for that file', async () => {
   fifth.close();
   const sixth = openPage();
   await sixth.on.findByText(/^“scan\.pdf” and 1 more were chosen earlier/);
-  sixth.choose(scan, pdf('slides.pdf'));
-  await sixth.press('Remove scan.pdf');
+  sixth.choose(scan);
+  expect(sixth.value(/^Title/)).toBe('');
+  sixth.close();
+  storage.clear();
+
+  // One that the student has typed meanwhile stays.
+  const seventh = await nextPage();
+  seventh.type(/^Title/, 'Whiteboard in 7/101');
+  seventh.choose(scan);
+  expect(seventh.value(/^Title/)).toBe('Whiteboard in 7/101');
+});
+
+it('[S17] the title of a file that is missing or saved goes to no other file', async () => {
+  // Browsers give every pasted screenshot the same name.
+  const shot = (content: string) => new File([content], 'image.png', { type: 'image/png' });
+  const first = openPage();
+  paste('', shot('The timetable'));
+  first.type(/^Title/, 'Timetable');
+  await waitFor(() => expect(stored()).toMatchObject([{ titles: ['Timetable'] }]));
+  first.close();
+  const second = openPage();
+  await second.on.findByText(missing('image.png'));
+  paste('', shot('What the mess serves'));
+  expect(second.value(/^Title/)).toBe('');
+  second.on.getByText(missing('image.png'));
+  await second.press('Remove image.png');
+
+  // Nor does a title typed for the next file take its place when this page closes as well.
+  second.type(/^Title/, 'For the next file');
+  await waitFor(() =>
+    expect(stored()).toMatchObject([{ fileTitle: 'For the next file', titles: ['Timetable'] }]),
+  );
+  second.close();
+  const third = openPage();
+  await third.on.findByText(missing('image.png'));
+  third.tab('Files');
+  expect(third.value(/^Title/)).toBe('For the next file');
+  third.type(/^Title/, '');
+  third.choose(pdf('slides.pdf'));
+  await waitFor(() =>
+    expect(stored()).toMatchObject([
+      { files: ['slides.pdf', 'image.png'], titles: ['', 'Timetable'] },
+    ]),
+  );
+  third.close();
+
+  // Two are missing now, and only one of them has a title. Together, neither shows it.
+  const fourth = openPage();
+  await fourth.on.findByText(/^“slides\.pdf” and 1 more were chosen earlier/);
+  fourth.choose(shot('The timetable'), pdf('slides.pdf'));
+  expect(fourth.on.queryByText(/chosen earlier/)).toBeNull();
+  await fourth.press('Remove image.png');
+  expect(fourth.value(/^Title/)).toBe('');
+  await fourth.press('Remove slides.pdf');
+  fourth.close();
+
+  // When the page closes with the first of two files saved, its title is not for the second one.
+  const { save, end } = slowSave();
+  const fifth = openPage({ save });
+  fifth.choose(pdf('scan.pdf'));
+  fifth.type(/^Title/, 'Whiteboard');
+  fifth.choose(pdf('slides.pdf'));
+  fifth.save();
+  await end('worked');
+  await waitFor(() => expect(stored()).toMatchObject([{ files: ['slides.pdf'], titles: [''] }]));
+  fifth.close();
+  const sixth = openPage();
+  await sixth.on.findByText(missing('slides.pdf'));
+  sixth.choose(pdf('slides.pdf'));
   expect(sixth.value(/^Title/)).toBe('');
 });
 
@@ -1025,6 +1104,34 @@ it('[S17] a captured or imported page replaces no title, no note and nothing typ
   expect([page.note(), title()]).toEqual(['My own words', '']);
 });
 
+it('[S17] each page gets its own title, also after the student changed the text of the one before', async () => {
+  const first = openPage();
+  const shown = (page = first) => [page.value(/^Title/), page.value('Saved page text')];
+  first.tab('Webpage');
+  first.type(/^Public webpage/, site.url);
+  await first.press('Capture');
+  await waitFor(() => expect(shown()).toEqual([site.title, site.text]));
+  first.type('Saved page text', 'Only what matters');
+  // Under another address, the student's own words stay with their title.
+  first.type(/^Public webpage/, other.url);
+  expect(shown()).toEqual([site.title, 'Only what matters']);
+  await waitFor(() => expect(stored()).toMatchObject([{ url: other.url }]));
+  first.close();
+
+  const second = openPage();
+  await waitFor(() => expect(shown(second)).toEqual([site.title, 'Only what matters']));
+  await second.press('Capture');
+  await waitFor(() => expect(shown(second)).toEqual([other.title, other.text]));
+  await second.importPage('From a saved page')();
+  expect(shown(second)).toEqual(['Snapshot', 'From a saved page']);
+  await second.press('Capture');
+  await waitFor(() => expect(shown(second)).toEqual([other.title, other.text]));
+  // One that the student typed stays.
+  second.type(/^Title/, 'My own title');
+  await second.importPage('From a saved page')();
+  expect(shown(second)).toEqual(['My own title', 'From a saved page']);
+});
+
 it('[S17] names the files that have to be chosen again, without those already saved', async () => {
   const { save, end } = slowSave();
   const first = openPage({ save });
@@ -1049,6 +1156,12 @@ it('[S17] names the files that have to be chosen again, without those already sa
   first.comeBack();
   expect(first.listed()).toEqual(['two.pdf', 'three.pdf']);
   expect(stored()).toMatchObject([{ fileTitle: '', files: ['two.pdf', 'three.pdf'] }]);
+  // A title typed now is kept like any other.
+  await first.press('Remove three.pdf');
+  first.type(/^Title/, 'For the second one');
+  expect(stored()).toMatchObject([{ files: ['two.pdf'], titles: ['For the second one'] }]);
+  first.type(/^Title/, '');
+  first.choose(pdf('three.pdf'));
   first.close();
 
   // The files are not here, so the link has nothing to replace.
@@ -1614,12 +1727,134 @@ it.each(['used', 'blocked'])(
     const gone = 'The shared item is no longer here. Share it again, or choose it below.';
     await page.on.findByText(gone);
     expect(window.location.hash).toBe('#/add');
+    page.write('What I remember of it');
+    page.on.getByText(gone);
     page.leave();
     page.comeBack();
     await wait();
     expect(page.on.queryByText(gone)).toBeNull();
   },
 );
+
+it('[S17] a missing file that is shared is here again, with its title', async () => {
+  const share = shareSheet();
+  // In jsdom, all that is left of a shared file's content is “[object Blob]”: 13 characters.
+  const scan = new File(['%PDF-1.4 scan'], 'scan.pdf', { type: 'application/pdf' });
+  const first = openPage();
+  first.choose(scan);
+  first.type(/^Title/, 'Whiteboard');
+  await waitFor(() => expect(stored()).toMatchObject([{ titles: ['Whiteboard'] }]));
+  first.close();
+  await share({}, scan);
+  const second = openPage();
+  await waitFor(() => expect(second.listed()).toEqual(['scan.pdf']));
+  expect(second.value(/^Title/)).toBe('Whiteboard');
+  expect(second.on.queryByText(/chosen earlier/)).toBeNull();
+  // With its title it is the student's own.
+  await waitFor(() =>
+    expect(stored()).toMatchObject([{ files: ['scan.pdf'], titles: ['Whiteboard'] }]),
+  );
+});
+
+it('[S17] a share asks when a page is being read, and is not mixed with it', async () => {
+  const share = shareSheet();
+  // Another tab is open, so a new page waits a moment before it shows the share.
+  const other = openPage();
+  other.write('In another tab');
+  await waitFor(() => expect(stored()).toHaveLength(1));
+  await share({ title: 'Mess timings', url: 'https://example.test/mess' });
+  const page = openPage();
+  page.tab('Webpage');
+  const read = page.importPage('Lecture notes');
+  await page.on.findByText('You shared “Mess timings”.', {}, { timeout: 2000 });
+  await read();
+  const shown = [/^Title/, /^Public webpage/, 'Saved page text'].map((name) => page.value(name));
+  expect(shown).toEqual(['Snapshot', '', 'Lecture notes']);
+  await page.press('Use what I shared');
+  expect(page.value(/^Public webpage/)).toBe('https://example.test/mess');
+  expect(page.value('Saved page text')).not.toBe('Lecture notes');
+});
+
+it('[S17] a double click answers one question, not also the next one', async () => {
+  const share = shareSheet();
+  const both = async () => {
+    await share({ title: 'Mess timings', text: 'Dinner is from 7:30 pm.' });
+    const page = openPage();
+    page.write('Half-written');
+    await page.on.findByText(/^You shared “Mess timings”/);
+    page.comeBack(exam);
+    await page.on.findByText(/^A link brought new text/);
+    return page;
+  };
+  /** The question changes under the pointer, between the two clicks. */
+  const twice = (page: ReturnType<typeof openPage>, name: string, next = name) => {
+    fireEvent.click(page.on.getByRole('button', { name }), { detail: 1 });
+    fireEvent.click(page.on.getByRole('button', { name: next }), { detail: 2 });
+  };
+  const first = await both();
+  twice(first, 'Keep what I started');
+  first.on.getByText(/^You shared “Mess timings”/);
+  first.type('Note', '');
+  first.close();
+
+  const second = await both();
+  twice(second, 'Use the new text', 'Use what I shared');
+  second.on.getByText(/^You shared “Mess timings”/);
+  expect(second.note()).toBe(exam.text);
+});
+
+it('[S17] lets go of all chosen files at once', async () => {
+  const page = openPage();
+  page.choose(pdf('one.pdf'));
+  page.type(/^Title/, 'Mine');
+  expect(page.on.queryByRole('button', { name: 'Remove all' })).toBeNull();
+  await page.drop('Wrong folder', pdf('old.pdf'), pdf('older.pdf'), plain('list.txt'))();
+  page.on.getByText(/^From “Wrong folder”: 2 files ready to save, 1 skipped\./);
+  await page.drop('Nothing to save', plain('notes.txt'))();
+  page.on.getByText(/^From “Nothing to save”: 0 files ready to save, 1 skipped\./);
+  page.leave();
+  page.comeBack();
+  expect(page.listed()).toEqual(['one.pdf', 'old.pdf', 'older.pdf']);
+  await page.press('Remove all');
+  expect(page.listed()).toEqual([]);
+  expect(page.on.queryByText(/Wrong folder|Nothing to save/)).toBeNull();
+  expect(document.activeElement).toBe(page.on.getByRole('button', { name: /^Choose files or/ }));
+  // Files only: what was typed stays.
+  expect(page.value(/^Title/)).toBe('Mine');
+  page.type(/^Title/, '');
+  expect(stored()).toEqual([]);
+});
+
+it('[S17] says which file stops a batch, and nothing that is not true', async () => {
+  // What the library reports when the browser gives up on a save.
+  const problem = new AppOperationError({
+    code: 'STORAGE_FAILED',
+    message: 'Transaction aborted',
+    retryable: true,
+  });
+  const save = vi.fn(async (_input: SaveInput) => item);
+  const page = openPage({ save });
+  page.choose(pdf('one.pdf'), pdf('two.pdf'));
+  save.mockRejectedValueOnce(problem);
+  page.save();
+  const alert = await page.on.findByRole('alert');
+  expect(alert.textContent).toBe('Could not save to this device. Try again. Stopped at one.pdf.');
+  save.mockResolvedValueOnce(item).mockRejectedValueOnce(problem);
+  page.save();
+  await waitFor(() => expect(page.onSaved).toHaveBeenCalledTimes(1));
+  expect(page.onSaved.mock.calls[0][1]).toBe(
+    'Could not save to this device. Try again. Stopped at two.pdf. 1 remaining file(s) were not saved.',
+  );
+  // Files on another tab have nothing to do with a note that fails.
+  page.comeBack();
+  page.choose(pdf('three.pdf'));
+  page.write('Half-written');
+  save.mockRejectedValueOnce(problem);
+  page.save();
+  expect((await page.on.findByRole('alert')).textContent).toBe(
+    'Could not save to this device. Try again.',
+  );
+});
 
 it('[S17] says it where the student is when shared files do not fit, and keeps them on Add', async () => {
   let answer = (_quota: number) => {};
@@ -1701,10 +1936,17 @@ it('[S17] each notice goes with the text it is about', async () => {
   second.comeBack();
   second.on.getByText(fromShare);
   second.tab('Files');
+  second.choose(pdf('two.pdf'));
+  second.save();
+  await waitFor(() => expect(second.onSaved).toHaveBeenCalledTimes(1));
+  // As with a link's.
+  second.comeBack();
+  second.on.getByText(fromShare);
+  second.tab('Files');
   second.choose(pdf('three.pdf'));
   second.tab('Note');
   second.save();
-  await waitFor(() => expect(second.onSaved).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(second.onSaved).toHaveBeenCalledTimes(2));
   second.comeBack();
   expect(second.listed()).toEqual(['three.pdf']);
   expect(second.on.queryByText(fromShare)).toBeNull();
@@ -1719,6 +1961,21 @@ it('[S17] each notice goes with the text it is about', async () => {
   third.on.getByText(/^Pasted text added to a note\./);
   await third.press('Discard it');
   expect(third.on.queryByText(/^Pasted text added to a note\./)).toBeNull();
+  // Files beside it do not keep it, and the student can also empty the note by hand.
+  third.choose(pdf('four.pdf'));
+  paste('Pasted again');
+  third.tab('Files');
+  expect(third.on.queryByText(/^Pasted text added to a note\./)).toBeNull();
+  third.tab('Note');
+  third.on.getByText(/^Pasted text added to a note\./);
+  third.type('Note', '');
+  expect(third.on.queryByText(/^Pasted text added to a note\./)).toBeNull();
+  // A pasted file can go while the one before it stays.
+  paste('', new File(['1'], 'image.png', { type: 'image/png' }));
+  third.on.getByText(/^Pasted file added\./);
+  await third.press('Remove image.png');
+  expect(third.listed()).toEqual(['four.pdf']);
+  expect(third.on.queryByText(/^Pasted file added\./)).toBeNull();
 });
 
 it('[S17] does nothing else while a page is being read, and keeps it', async () => {
@@ -1845,8 +2102,10 @@ it('[S17] shared files take the place of chosen ones only when the student says 
   expect(stored()).toMatchObject([{ text: 'A note', fileTitle: '', files: [] }]);
   first.tab('Note');
   expect(first.note()).toBe('A note');
-  first.on.getByText(/^The shared files are ready\./);
+  // Saving here would save the note, so nothing is said of the files.
+  expect(first.on.queryByText(/^The shared files are ready\./)).toBeNull();
   first.tab('Files');
+  first.on.getByText(/^The shared files are ready\./);
   await first.press('Remove shared.pdf');
   expect(first.on.queryByText(/^The shared files are ready\./)).toBeNull();
   first.tab('Note');
@@ -1870,7 +2129,7 @@ it('[S17] shared files take the place of chosen ones only when the student says 
   expect(stored()).toEqual([]);
   second.type(/^Title/, 'Slides');
   await waitFor(() =>
-    expect(stored()).toMatchObject([{ fileTitle: 'Slides', files: ['shared.pdf'] }]),
+    expect(stored()).toMatchObject([{ files: ['shared.pdf'], titles: ['Slides'] }]),
   );
   second.type(/^Title/, '');
   expect(stored()).toEqual([]);
@@ -1899,7 +2158,9 @@ it('[S17] full, unreadable or blocked storage never gets in the way', async () =
     { tab: 'page' },
     ...['text', 'captureNotice', ...Object.keys(texts)].map((name) => ({ [name]: 1 })),
     { files: 'a.pdf' },
-    { files: [1] },
+    ...[{ name: 1 }, { size: '1' }, { title: 1 }].map((change) => ({
+      files: [{ name: 'a.pdf', size: 1, title: '', ...change }],
+    })),
     { captured: { url: 1, title: '' } },
     { captured: { url: '', title: 1 } },
     { at: '1' },
@@ -1907,9 +2168,10 @@ it('[S17] full, unreadable or blocked storage never gets in the way', async () =
   const put = (change: object, i = 0) =>
     storage.setItem(`anyrecall:unsaved:${i}`, JSON.stringify({ ...note, ...change }));
   // Without a fault it is brought back.
-  put({ captured: { url: '', title: '' } });
+  put({ captured: { url: '', title: '' }, files: [{ name: 'a.pdf', size: 1, title: '' }] });
   const readable = openPage();
   await waitFor(() => expect(readable.note()).toBe('Readable'));
+  await readable.press('Dismiss');
   await readable.press('Discard it');
   readable.close();
   broken.forEach(put);

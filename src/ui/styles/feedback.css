@@ -27,6 +27,13 @@
     flex: none;
     align-items: center;
   }
+  /* Where they would leave the text too narrow to read, they go below it. */
+  .notice:has(> .button-row) {
+    flex-wrap: wrap;
+  }
+  .notice > span:not(.button-row) {
+    flex: 1 1 240px;
+  }
 }
 /* The raw text behind a plain error, kept for a bug report. */
 .error-detail {

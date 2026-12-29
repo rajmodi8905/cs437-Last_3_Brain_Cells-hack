@@ -255,7 +255,10 @@ export function App({ services }: { services: AnyRecallServices }) {
               share={share}
               onShareDone={shareDone}
               onSaved={saved}
-              onFailed={setError}
+              onFailed={(message) => {
+                setError(message);
+                window.scrollTo(0, 0);
+              }}
             />
           )}
           {screen === 'settings' && <SettingsScreen model={model} />}

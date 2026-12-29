@@ -20,13 +20,19 @@ export interface Words {
   url: string;
   pageTitle: string;
   pageText: string;
-  /** The page `pageText` was captured from. */
+  /** The page that was read last. No `url`: its text belongs to no address, or was changed. */
   captured?: { url: string; title: string };
   captureNotice: string;
 }
+/** A chosen file. It is not copied, so it has to be chosen again. */
+export interface ChosenFile {
+  name: string;
+  size: number;
+  /** Typed for this file, if it was the only one. */
+  title: string;
+}
 export interface UnsavedNote extends Words {
-  /** Names of the chosen files. The files are not copied, so they have to be chosen again. */
-  files: string[];
+  files: ChosenFile[];
 }
 
 /** Where the browser lacks storage or locks, or blocks them, nothing is kept. */
@@ -47,10 +53,10 @@ function read(storage: Storage, name: string): { at: number; note: UnsavedNote }
   try {
     const { at, ...note } = JSON.parse(storage.getItem(name)!) as UnsavedNote & { at: number };
     const { tab, captured, files, fileTitle, title, text, url, pageTitle, pageText } = note;
-    const texts = [fileTitle, title, text, url, pageTitle, pageText, note.captureNotice, ...files];
+    const texts = [fileTitle, title, text, url, pageTitle, pageText, note.captureNotice];
     return ['file', 'note', 'webpage'].includes(tab) &&
-      Array.isArray(files) &&
       texts.every(isText) &&
+      files.every((f) => isText(f.name) && isText(f.title) && typeof f.size === 'number') &&
       (!captured || (isText(captured.url) && isText(captured.title))) &&
       typeof at === 'number'
       ? { at, note }

@@ -2,11 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalS
 import { ArrowRight, LoaderCircle, X } from 'lucide-react';
 import type { LibraryItem, LibraryRepository, SaveInput } from '../shared';
 import type { CaptureService } from '../app/services';
-import { AddDraft, EMPTY, TITLE, inUse, openTab, type Offer } from '../app/addDraft';
+import { AddDraft, EMPTY, TITLE, inUse, openTab, unsaved, type Offer } from '../app/addDraft';
 import { plainMessage } from '../app/plainError';
 import type { SaveLink } from '../app/saveLink';
 import type { SharedDraft } from '../app/shareTarget';
-import { hasUnsavedNote, takeUnsavedNote, type Tab, type Words } from '../app/unsavedNote';
+import { hasUnsavedNote, takeUnsavedNote, type Tab } from '../app/unsavedNote';
 import { fileProblem, sameFile } from '../app/fileCheck';
 import {
   MAX_FOLDER_FILES,
@@ -44,6 +44,10 @@ function shareName({ title, files, url }: Offer) {
   const name = title || files[0]?.name || url;
   return name ? named(name, files.length - 1) : 'new text';
 }
+/** Only the first click of a double click counts: the second one can land on what comes next. */
+const once = (press: () => void) => (e: React.MouseEvent) => {
+  if (e.detail <= 1) press();
+};
 /** Names something from an earlier page, with a button that lets it go. */
 function Reminder({
   children,
@@ -63,12 +67,10 @@ function Reminder({
         className="text-button"
         type="button"
         disabled={disabled}
-        onClick={(e) => {
-          // It can move to where “Keep what I started” was, under the second click of a double click.
-          if (e.detail > 1) return;
+        onClick={once(() => {
           onPress();
           focusHeading();
-        }}
+        })}
       >
         {button}
       </button>
@@ -96,7 +98,7 @@ export function Add({
   /** What another app shared, until it is used or refused. */
   share?: SharedDraft | 'missing';
   onShareDone?: () => void;
-  /** `stay`: a link's text is waiting here, so the student goes on with it after this save. */
+  /** `stay`: a link or a share is waiting here, so the student goes on with it after this save. */
   onSaved: (items: LibraryItem[], warning?: string, stay?: boolean) => void;
   /** Nothing was saved, and the student has left Add meanwhile. */
   onFailed?: (message: string) => void;
@@ -126,7 +128,7 @@ export function Add({
   const focusAfterRemove = useRef<number | undefined>(undefined);
   const removeFile = (index: number) => {
     focusAfterRemove.current = index;
-    draft.change({ files: files.filter((_, i) => i !== index), shareNotice: '' });
+    draft.change({ files: files.filter((_, i) => i !== index), shareNotice: undefined });
   };
   useEffect(() => {
     const index = focusAfterRemove.current;
@@ -160,12 +162,11 @@ export function Add({
         e.preventDefault();
         draft.turnTo('file');
         draft.addFiles(pasted);
-        draft.change({
-          shareNotice:
-            pasted.length === 1
-              ? 'Pasted file added. Check it, then save locally.'
-              : `${pasted.length} pasted files added. Check them, then save locally.`,
-        });
+        const text =
+          pasted.length === 1
+            ? 'Pasted file added. Check it, then save locally.'
+            : `${pasted.length} pasted files added. Check them, then save locally.`;
+        draft.change({ shareNotice: { tab: 'file', text } });
         return;
       }
       const pastedText = data.getData('text/plain');
@@ -175,7 +176,10 @@ export function Add({
       const { text } = draft.state.words;
       draft.write({ text: text.trim() ? `${text}\n${pastedText}` : pastedText });
       draft.change({
-        shareNotice: 'Pasted text added to a note. Check it, then save locally.',
+        shareNotice: {
+          tab: 'note',
+          text: 'Pasted text added to a note. Check it, then save locally.',
+        },
       });
     };
     document.addEventListener('paste', paste);
@@ -217,23 +221,29 @@ export function Add({
     if (offer.source === 'link')
       draft.change({
         linkNotice: `${before}This text came from a link. ${offer.truncated ? 'Only its first 20,000 characters fit in a note. ' : ''}Check it, then save locally.`,
-        shareNotice: '',
+        shareNotice: undefined,
       });
     else
       draft.change({
         linkNotice: '',
-        shareNotice: `${before}The shared ${offer.tab === 'file' ? 'files are ready. Check them' : 'text is ready. Check it'}, then save locally.`,
+        shareNotice: {
+          tab: offer.tab,
+          text: `${before}The shared ${offer.tab === 'file' ? 'files are ready. Check them' : 'text is ready. Check it'}, then save locally.`,
+        },
       });
   };
   useEffect(() => {
     if (!offer || !ready) return;
-    if (draft.started) setAsking(true);
+    // A page that is being read is the student's own as well.
+    if (draft.started || draft.state.capturing) setAsking(true);
     else fillFrom(offer);
   }, [offer, ready]);
   useEffect(() => {
     if (share !== 'missing') return;
     draft.change({
-      shareNotice: 'The shared item is no longer here. Share it again, or choose it below.',
+      shareNotice: {
+        text: 'The shared item is no longer here. Share it again, or choose it below.',
+      },
     });
     onShareDone?.();
   }, [share]);
@@ -317,7 +327,6 @@ export function Add({
         folderNotes: now.folderNotes.filter(
           (note) => tab !== 'file' || !folderNotes.includes(note),
         ),
-        shareNotice: '',
         busy: false,
       });
       // A link or a share that came while this was being written or saved gets its turn now. It
@@ -330,31 +339,34 @@ export function Add({
         focusHeading();
       }
     } catch (cause) {
-      const message = plainMessage(cause);
+      const batch = tab === 'file' && valid.length > 1;
+      const stopped = batch ? ` Stopped at ${valid[saved.length]?.name ?? 'the next item'}.` : '';
+      const message = plainMessage(cause) + stopped;
       if (!saved.length) return failed(message);
-      // The rest stay selected; what was saved is not offered again. A title typed before there
-      // were several files was for the first one.
-      const now = draft.state;
-      draft.change({
-        words: { ...now.words, ...EMPTY.file },
-        files: now.files.filter((file) => !now.saved.includes(file)),
-        saved: [],
-        busy: false,
-      });
+      // The rest stay selected; what was saved is not offered again.
+      const left = unsaved(draft.state);
+      draft.change({ ...left, saved: [], busy: false });
       const remaining = valid.length - saved.length + invalid.length;
-      const others = notSaved(inUse({ ...words, ...EMPTY.file }, []), []);
-      onSaved(
-        saved,
-        `${message} Stopped at ${valid[saved.length]?.name ?? 'the next item'}. ${remaining} remaining file(s) were not saved. ${others}`.trim(),
-      );
+      const others = notSaved(inUse(left.words, []), []);
+      onSaved(saved, `${message} ${remaining} remaining file(s) were not saved. ${others}`.trim());
     }
   };
   /** Fills in the text of a webpage. Nothing else is done here until it has been read. */
-  const readPage = async (get: () => Promise<Partial<Words>>) => {
+  const readPage = async (
+    get: () => Promise<{ url?: string; title: string; text: string; truncated: boolean }>,
+    cut: string,
+  ) => {
     draft.change({ capturing: true, error: '' });
     try {
-      const { pageTitle, ...page } = await get();
-      draft.write({ ...page, pageTitle: draft.state.words.pageTitle || pageTitle });
+      const { url = '', title, text, truncated } = await get();
+      const { pageTitle, captured } = draft.state.words;
+      draft.write({
+        pageText: text,
+        // A title that the student typed stays. One that came with the page before does not.
+        pageTitle: pageTitle === captured?.title ? title : pageTitle || title,
+        captured: { url, title },
+        captureNotice: truncated ? `Only the first 20,000 characters ${cut}` : '',
+      });
     } catch (cause) {
       draft.change({ error: plainMessage(cause) });
     } finally {
@@ -362,31 +374,13 @@ export function Add({
     }
   };
   const capture = () =>
-    readPage(async () => {
-      const value = await captureWebpage(words.url);
-      return {
-        pageText: value.text,
-        pageTitle: value.title,
-        captured: { url: value.url, title: value.title },
-        captureNotice: value.truncated
-          ? 'Only the first 20,000 characters were captured. Check the website for the rest.'
-          : '',
-      };
-    });
+    readPage(() => captureWebpage(words.url), 'were captured. Check the website for the rest.');
   const importSnapshot = (file: File) =>
     readPage(async () => {
       const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
       if (!isPdf && file.size > 2_000_000) throw new Error('HTML snapshot must be under 2 MB.');
-      const value = isPdf ? await extractPdfText(file) : extractHtml(await file.text());
-      return {
-        pageText: value.text,
-        pageTitle: value.title,
-        captured: undefined,
-        captureNotice: value.truncated
-          ? 'Only the first 20,000 characters of this snapshot were captured.'
-          : '',
-      };
-    });
+      return isPdf ? extractPdfText(file) : extractHtml(await file.text());
+    }, 'of this snapshot were captured.');
   const typedText = tab === 'note' ? words.text : words.pageText;
   return (
     <div className="add-page">
@@ -433,22 +427,22 @@ export function Add({
                   className="button secondary"
                   type="button"
                   disabled={busy || capturing}
-                  onClick={() => {
+                  onClick={once(() => {
                     fillFrom(offered);
                     focusHeading();
-                  }}
+                  })}
                 >
                   {offered.source === 'share' ? 'Use what I shared' : 'Use the new text'}
                 </button>
                 <button
                   className="text-button"
                   type="button"
-                  onClick={() => {
+                  onClick={once(() => {
                     offerDone(offered);
                     // The question has said that it is still here.
                     draft.change({ earlier: earlier && { ...earlier, started: [] } });
                     focusHeading();
-                  }}
+                  })}
                 >
                   {started ? 'Keep what I started' : 'Leave it out'}
                 </button>
@@ -461,7 +455,7 @@ export function Add({
               disabled={busy || capturing}
               onPress={() => {
                 draft.write(EMPTY[tab]);
-                draft.change({ error: '', shareNotice: '' });
+                draft.change({ error: '' });
               }}
             >
               You started this earlier and have not saved it yet.
@@ -471,12 +465,10 @@ export function Add({
             <Reminder
               button="Dismiss"
               disabled={busy || capturing}
-              onPress={() =>
-                draft.change({ earlier: earlier && { ...earlier, files: [], title: '' } })
-              }
+              onPress={() => draft.change({ earlier: earlier && { ...earlier, files: [] } })}
             >
-              {named(missing[0], missing.length - 1)} {missing.length > 1 ? 'were' : 'was'} chosen
-              earlier but not saved. Choose {missing.length > 1 ? 'them' : 'it'} again.
+              {named(missing[0].name, missing.length - 1)} {missing.length > 1 ? 'were' : 'was'}{' '}
+              chosen earlier but not saved. Choose {missing.length > 1 ? 'them' : 'it'} again.
             </Reminder>
           )}
           {linkNotice && !offered && tab === 'note' && (
@@ -615,6 +607,19 @@ export function Add({
                   )}
                 </div>
               ))}
+              {files.length > 1 && (
+                <button
+                  type="button"
+                  className="text-button remove-all"
+                  disabled={busy}
+                  onClick={() => {
+                    focusAfterRemove.current = 0;
+                    draft.change({ files: [], folderNotes: [] });
+                  }}
+                >
+                  Remove all
+                </button>
+              )}
               {files.length > 0 && (
                 <ul className="selected-files" aria-label="Selected files" ref={fileList}>
                   {files.map((f, i) => (
@@ -676,7 +681,7 @@ export function Add({
                       const url = e.target.value;
                       const { captured, pageTitle } = words;
                       // Another address clears the text of the page that was captured before.
-                      if (captured && url !== captured.url)
+                      if (captured?.url && url !== captured.url)
                         draft.write({
                           ...EMPTY.webpage,
                           url,
@@ -724,8 +729,10 @@ export function Add({
                 readOnly={busy || capturing}
                 onChange={(e) => {
                   const text = e.target.value;
+                  if (tab === 'note') return draft.write({ text });
                   // From here on it is the student's own, so another address does not clear it.
-                  draft.write(tab === 'note' ? { text } : { pageText: text, captured: undefined });
+                  const { captured } = words;
+                  draft.write({ pageText: text, captured: captured && { ...captured, url: '' } });
                 }}
                 placeholder={
                   tab === 'note'
@@ -738,9 +745,9 @@ export function Add({
               </span>
             </label>
           )}
-          {shareNotice && (
+          {shareNotice && (shareNotice.tab ?? tab) === tab && (
             <p className="notice" role="status">
-              {shareNotice}
+              {shareNotice.text}
             </p>
           )}
           {error && (

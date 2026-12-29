@@ -120,7 +120,7 @@ export function plainError(cause: unknown, fallback = GENERIC): PlainError {
   // A storage failure carries the browser's own text, so it is checked like any raw text.
   if (appCode && appCode !== 'STORAGE_FAILED') return result(raw, raw);
   if (appCode === 'STORAGE_FAILED' && !looksPlain(raw))
-    return result('Could not save to this device. Nothing new was saved. Try again.', raw);
+    return result('Could not save to this device. Try again.', raw);
   if (looksPlain(raw)) return result(raw, raw);
   return result(fallback, raw);
 }

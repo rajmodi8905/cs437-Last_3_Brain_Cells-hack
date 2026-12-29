@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Pilot version 3.0 · Updated 29 December 2026
+Pilot version 3.0 · Updated 30 December 2026
 
 AnyRecall is a student project by Raj Modi, Chaitanya and Nakshatra. This policy covers the app and its optional cloud library, which is called Auto-sync. Do not rely on this experimental service as your only copy of important material.
 
@@ -8,7 +8,7 @@ Auto-sync needs a server. Once you set it up, Settings names who runs the server
 
 ## Local only
 
-Local only is the default. No account is needed to save, process, search or open a local library. Originals, titles, source URLs, extracted text, transcripts, embeddings and processing records stay in this browser's IndexedDB. Models and runtimes are stored in browser Cache Storage. What you have started on Add and not saved yet is kept in this browser's local storage, so that it is not lost when the page closes; of chosen files, only the names. That copy is never sent anywhere, and it is removed when you save, replace, empty or discard what you started. Local only does not contact the pilot API or initialize sign-in. Set up Auto-sync explicitly contacts the sync service; this choice is remembered here so a previously enabled account can reconnect after a reload. Sign-out clears that choice. Nothing from a local library is uploaded unless you sign in and explicitly include it.
+Local only is the default. No account is needed to save, process, search or open a local library. Originals, titles, source URLs, extracted text, transcripts, embeddings and processing records stay in this browser's IndexedDB. Models and runtimes are stored in browser Cache Storage. What you have started on Add and not saved yet is kept in this browser's local storage, so that it is not lost when the page closes; of chosen files, only the name and size, and a title you typed for one. That copy is never sent anywhere, and it is removed when you save, replace, empty or discard what you started. Local only does not contact the pilot API or initialize sign-in. Set up Auto-sync explicitly contacts the sync service; this choice is remembered here so a previously enabled account can reconnect after a reload. Sign-out clears that choice. Nothing from a local library is uploaded unless you sign in and explicitly include it.
 
 ## Links from INSIIT and other apps
 

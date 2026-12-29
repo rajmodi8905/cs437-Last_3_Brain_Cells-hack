@@ -1441,7 +1441,17 @@
         {
           "suite": "fast",
           "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] the title of a file that is missing or saved goes to no other file"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
           "title": "[S17] a captured or imported page replaces no title, no note and nothing typed for another"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] each page gets its own title, also after the student changed the text of the one before"
         },
         {
           "suite": "fast",
@@ -1546,6 +1556,31 @@
         {
           "suite": "fast",
           "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] a missing file that is shared is here again, with its title"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] a share asks when a page is being read, and is not mixed with it"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] a double click answers one question, not also the next one"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] lets go of all chosen files at once"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
+          "title": "[S17] says which file stops a batch, and nothing that is not true"
+        },
+        {
+          "suite": "fast",
+          "file": "tests/app/unsaved-note.test.tsx",
           "title": "[S17] says it where the student is when shared files do not fit, and keeps them on Add"
         },
         {
@@ -1626,6 +1661,11 @@
         {
           "suite": "browser",
           "file": "tests/e2e/started-note.spec.ts",
+          "title": "[S17] what a save left behind is said where the student sees it"
+        },
+        {
+          "suite": "browser",
+          "file": "tests/e2e/started-note.spec.ts",
           "title": "[S17] a share to the installed app does not replace a started note without asking"
         },
         {
@@ -1636,7 +1676,7 @@
         {
           "suite": "browser",
           "file": "tests/e2e/started-note.spec.ts",
-          "title": "[S17] what Add says about an earlier note fits a phone and can be reached"
+          "title": "[S17] what Add says about an earlier note fits a phone and half a screen, and can be reached"
         }
       ],
       "remaining": []
