@@ -43,7 +43,7 @@ Reading files, the AI models and search all run on students' devices. The server
 
 ## What you need
 
-- **A Linux server** with about 1.3 GB of memory for the two containers. Building the image takes up to 10 GB of disk. After that, each student can use up to 200 MB.
+- **A Linux server** with 4 GB of memory and, for 100 students, 50 GB of disk. The two containers may use up to 1.3 GB of memory, and an update builds the new version while they run, which needs [about as much again](../verification/2026-12-27-campus-server.md#memory-to-build-a-new-version). The build takes up to 10 GB of disk, and each student can use up to 200 MB.
 - **Docker Engine 28 or later** with its Compose plugin. Older versions let other machines on the same network reach the app's local port and go around nginx ([moby/moby#45610](https://github.com/moby/moby/issues/45610)).
 - **nginx and Certbot**, with Certbot's nginx plugin: `sudo apt install nginx certbot python3-certbot-nginx`.
 - **A domain name** that points to the server, with ports 80 and 443 open. This guide uses `recall.example.org`.

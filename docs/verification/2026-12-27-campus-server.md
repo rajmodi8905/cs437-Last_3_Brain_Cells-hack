@@ -114,6 +114,20 @@ Ubuntu's nginx allows 768 connections for each processor core, and an open app k
 
 At first the load test counted an error such as `401` as an answer. Now every error counts as failed, except a refusal, which has its own column. The repeat was measured this way. In a run before the change, every answer to an open app there was a `200`.
 
+### Memory to build a new version
+
+The guide's update builds the new version while the old one runs, so both must fit in memory. Measured on 30 December on the same Mac, outside Docker, as the highest total of all processes of a step:
+
+| Step of the build          | Highest memory |
+| -------------------------- | -------------- |
+| `npm ci`                   | 1.3 GB         |
+| Type check                 | 0.8 GB         |
+| The app                    | 1.0 GB         |
+| The server                 | 0.2 GB         |
+| The engine page of the bot | 0.7 GB         |
+
+The four steps after `npm ci` also passed with Node's heap limited to 1 GB. The guide used to give only the 1.3 GB that the two containers may use.
+
 ## What failed on the way
 
 - **The first full load run was thrown away.** All four first-sync cases stopped after 30 minutes with "The sync did not finish." Docker had stopped the app at its limit of 768 MB. The cause was the test: it kept the server's folders in `/tmp`, which Ubuntu 26.04 holds in memory, and Docker counts that memory as the app's. The load test now keeps them on the disk, next to its results. The guide uses `/srv`, so a server set up with it is not affected, but `HOST_DATA_DIR` must never lead to a folder in memory.
