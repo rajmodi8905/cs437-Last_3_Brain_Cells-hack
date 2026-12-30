@@ -126,7 +126,9 @@ The guide's update builds the new version while the old one runs, so both must f
 | The server                 | 0.2 GB         |
 | The engine page of the bot | 0.7 GB         |
 
-The four steps after `npm ci` also passed with Node's heap limited to 1 GB. The guide used to give only the 1.3 GB that the two containers may use.
+On Linux, in a container with 1.5 GB of memory, no swap and two processor cores, every step passed. The guide used to give only the 1.3 GB that the two containers may use.
+
+On an Intel or AMD server, `npm ci` also downloaded 236 MB for NVIDIA graphics cards, which AnyRecall never uses. That download failed once in GitHub's checks and would have stopped a server's build in the same way. Since 30 December the image and the checks leave it out.
 
 ## What failed on the way
 

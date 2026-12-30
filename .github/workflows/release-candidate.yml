@@ -9,6 +9,9 @@ on:
         default: false
 permissions:
   contents: read
+env:
+  # Without this, npm ci also downloads 236 MB for NVIDIA graphics cards. The models run in the browser.
+  ONNXRUNTIME_NODE_INSTALL: skip
 concurrency:
   group: campus-recall-release
   cancel-in-progress: false

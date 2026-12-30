@@ -5,6 +5,9 @@ on:
     branches: [main]
 permissions:
   contents: read
+env:
+  # Without this, npm ci also downloads 236 MB for NVIDIA graphics cards. The models run in the browser.
+  ONNXRUNTIME_NODE_INSTALL: skip
 # Each suite is its own job and check. "checks" keeps the previous check name and passes only
 # when every suite job succeeded and every S1-S15 statement has executed, passing mapped tests.
 jobs:
