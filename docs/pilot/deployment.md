@@ -1,5 +1,7 @@
 # Azure pilot deployment
 
+**The Azure pilot ended on 6 December 2026 at 17:47 IST (12:17 UTC),** when its VM stopped itself. This page is the record of how it ran. To run AnyRecall on a campus server, use [campus-hosting.md](campus-hosting.md). The VM's disks, public IP address and storage account can still cost money until they are removed: see [the cutoff section](#one-month-compute-cutoff).
+
 This runbook applies to the separate `pilot/auto-sync` worktree. It does not deploy the completed coursework branch. Record the exact source, local changes, image IDs, archive SHA-256, Azure resource IDs, hostname and actual validation for each release. Creating these files does not itself publish a release.
 
 ## Runtime and data
@@ -10,7 +12,7 @@ The runtime image includes the built PWA, browser WASM/workers, bundled server a
 
 Originals/index bundles live in a private Azure Blob container. Database backups go to a separate private container. Use the VM's system-assigned managed identity, with Storage Blob Data Contributor scoped to this pilot's storage account or its required containers. Leave `PILOT_MANAGED_IDENTITY_CLIENT_ID` blank for that identity. Configure Blob versioning and soft-delete retention for both blobs and containers before launch; database backups do not contain original bytes. Account operators can read content, unless a student turns on end-to-end encryption for their library (see below); items sent to the Telegram bot stay readable either way.
 
-The app opens/migrates PostgreSQL before listening and attempts a database backup at startup, then every 24 hours, retaining the newest 14 logical backups. A healthy HTTP process does not prove a successful backup or available originals: check both explicitly. Preserve the PostgreSQL and Caddy data directories during upgrades; never delete them as a deployment cleanup step.
+The app opens/migrates PostgreSQL before listening. It backs up the database when the last usable backup is 24 hours old or comes from another database version, which it checks at startup and every 10 minutes, retaining the newest 14 logical backups. A restart alone therefore makes no new backup; run `backup.mjs now` before risky work. A healthy HTTP process does not prove a successful backup or available originals: check both explicitly. Preserve the PostgreSQL and Caddy data directories during upgrades; never delete them as a deployment cleanup step.
 
 ## Build an immutable candidate
 

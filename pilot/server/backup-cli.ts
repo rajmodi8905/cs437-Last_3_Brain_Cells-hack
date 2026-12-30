@@ -13,25 +13,15 @@ import {
   restoreDatabase,
   verifyObjects,
 } from './backup';
-import { AzureBlobObjectStore, managedIdentityCredential } from './blob';
 import { loadConfig } from './config';
+import { openBackups, openOriginals } from './open-stores';
 import { PostgresPilotStore } from './postgres';
 
 const config = loadConfig(process.env);
 const { storage } = config;
 if (storage.kind !== 'durable')
-  throw new Error('Backups need PostgreSQL and Blob storage settings.');
-const container = (name: string) =>
-  AzureBlobObjectStore.open(
-    'connectionString' in storage.blob
-      ? { connectionString: storage.blob.connectionString, container: name }
-      : {
-          accountUrl: storage.blob.accountUrl,
-          container: name,
-          credential: managedIdentityCredential({ clientId: storage.blob.clientId }),
-        },
-  );
-const backups = await container(storage.backup.container);
+  throw new Error('Backups need PostgreSQL and Blob or folder storage settings.');
+const backups = await openBackups(storage);
 const [command, ...rest] = process.argv.slice(2);
 
 if (command === 'list') {
@@ -47,10 +37,7 @@ if (command === 'list') {
       await pruneBackups(backups, storage.backup.keep);
       console.log(`Stored ${key}`, counts);
     } else {
-      const result = await verifyObjects({
-        store,
-        objects: await container(storage.blob.container),
-      });
+      const result = await verifyObjects({ store, objects: await openOriginals(storage) });
       console.log(`Checked ${result.checked} objects; missing: ${result.missing.length}`);
       for (const key of result.missing) console.log(`missing ${key}`);
       if (result.missing.length) process.exitCode = 1;
@@ -61,6 +48,8 @@ if (command === 'list') {
 } else if (command === 'restore' && rest[0]) {
   const schemaFlag = rest.indexOf('--schema');
   const schema = schemaFlag >= 0 ? rest[schemaFlag + 1] : storage.schema;
+  // Opened first: a files folder on a missing disk stops the restore before it writes anything.
+  const objects = await openOriginals(storage);
   const { store, counts } = await restoreDatabase({
     source: backups,
     key: rest[0],
@@ -69,7 +58,7 @@ if (command === 'list') {
   });
   try {
     console.log(`Restored ${rest[0]} into schema ${schema}`, counts);
-    const result = await verifyObjects({ store, objects: await container(storage.blob.container) });
+    const result = await verifyObjects({ store, objects });
     console.log(`Checked ${result.checked} objects; missing: ${result.missing.length}`);
     for (const key of result.missing) console.log(`missing ${key}`);
     if (result.missing.length) process.exitCode = 1;

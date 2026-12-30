@@ -49,6 +49,12 @@ export interface Mapping {
   publishedIndex?: string;
   /** Index key this device cannot publish, such as one built by an older model. */
   skippedIndex?: string;
+  /**
+   * The server may have something of this item although its upload is not finished here: its files
+   * from before an older backup was restored, or an upload whose answer was lost. Deleting the
+   * item here is therefore sent.
+   */
+  mayBeInCloud?: true;
 }
 
 /** A write saved before it is sent, so a retry reuses the same operation IDs. */
@@ -103,6 +109,8 @@ export interface SyncSnapshot {
   included: boolean;
   epoch?: number;
   cursor: number;
+  /** The server history `cursor` and the revisions below belong to. */
+  history?: string;
   needsResync?: boolean;
   /** Sync paused on this device; nothing is sent or polled. */
   paused?: boolean;
@@ -118,12 +126,21 @@ export interface SyncSnapshot {
   botItems?: string[];
   /** Items that could not be sealed, by the revision tried; tried again once they change. */
   resealSkipped?: Record<string, number>;
+  /**
+   * New each time a sync saves this state. A sync that finds another one than it left ends: this
+   * state was begun anew meanwhile, or another tab synced at the same time.
+   */
+  stamp?: string;
 }
 
 export interface SyncStateStore {
   load(): Promise<SyncSnapshot>;
-  /** Must replace the whole snapshot atomically. */
-  save(snapshot: SyncSnapshot): Promise<void>;
+  /**
+   * Replaces the whole snapshot with what `change` makes of the one stored now, in one step, as
+   * another tab or a button may have saved something since it was read. If `change` throws,
+   * nothing is saved.
+   */
+  update(change: (stored: SyncSnapshot) => SyncSnapshot): Promise<void>;
 }
 
 export const emptySnapshot = (): SyncSnapshot => ({

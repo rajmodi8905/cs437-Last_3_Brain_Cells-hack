@@ -1,6 +1,7 @@
 // Typed browser client for the pilot API (docs/pilot/protocol.md).
 import type { CloudItem, IndexBundle, PilotErrorCode } from '../contract';
 import type { SealedIndexDescriptor, SealedItemFields, VaultE2eeSettings } from '../contract/e2ee';
+import type { HostingInfo } from '../contract/hosting';
 
 /**
  * A cloud item as the change feed lists it. An end-to-end encrypted item arrives with only
@@ -27,11 +28,13 @@ export class ApiFailure extends Error {
 }
 
 /**
- * The browser's session now belongs to another account than the one this client was bound to
- * (another tab signed in as someone else). Nothing was read or changed.
+ * The browser's session is not the one this client knows: it ended, the student signed in again in
+ * another tab, or another account did. Nothing was read or changed, and it says nothing about the
+ * item the request was for.
  */
-export const isAccountChanged = (cause: unknown) =>
-  cause instanceof ApiFailure && cause.code === 'ACCOUNT_CHANGED';
+export const isSessionChanged = (cause: unknown) =>
+  cause instanceof ApiFailure &&
+  ['ACCOUNT_CHANGED', 'UNAUTHENTICATED', 'FORBIDDEN'].includes(cause.code);
 
 export interface SessionInfo {
   csrf: string;
@@ -58,7 +61,7 @@ export interface PairingState {
 }
 
 export interface ApiClient {
-  config(): Promise<{ signIn: 'google' | 'dev' }>;
+  config(): Promise<{ signIn: 'google' | 'dev'; hosting?: HostingInfo }>;
   /** Development servers only: a token for a typed email. */
   devToken(email: string): Promise<string>;
   /** The current session from the cookie, or undefined when signed out. */
@@ -69,6 +72,8 @@ export interface ApiClient {
     epoch: number,
     after: number,
   ): Promise<{
+    /** Another value than before means the server may be back at an earlier state. */
+    history?: string;
     cursor: number;
     changes: { cursor: number; item: ChangeItem }[];
     /** Present when the library is end-to-end encrypted. */

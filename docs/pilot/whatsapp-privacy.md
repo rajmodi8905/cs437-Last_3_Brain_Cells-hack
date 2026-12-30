@@ -1,6 +1,8 @@
 # AnyRecall on WhatsApp: privacy
 
-Pilot version 2.1 · Updated 11 November 2026
+Pilot version 2.2 · Updated 26 December 2026
+
+**The bot is off.** It was built for the pilot on Azure, which ended on 6 December 2026, but was never opened to students. This page says how it handles data where a server runs it.
 
 This page is for students who message the AnyRecall bot on WhatsApp. It adds to the pilot Privacy Policy (docs/pilot/privacy-policy.md in the repository) and does not change it for anyone else. AnyRecall is a student project, not an official IIT Gandhinagar service. Using the bot is your choice: if you never message it, nothing on this page applies to you.
 
@@ -42,8 +44,8 @@ Send `OPEN` (or tap "Open in app" after a search) for a link that opens your Wha
 
 ## Pilot end
 
-The pilot ends on 6 December 2026 at 17:47 IST (12:17 UTC). The bot stops answering then. Open your library in the app and export anything you need before that date.
+The pilot on Azure ended on 6 December 2026 at 17:47 IST (12:17 UTC), before the bot was opened to students. Whoever runs the bot on another server has to say how long it runs. A chat stays with WhatsApp until you delete it there.
 
 ## Contact
 
-Send `HELP` to the bot for the team's contact email, or report a problem at https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues . Do not post private documents or phone numbers in public issues.
+Where a server runs the bot, send it `HELP` for a contact email. Report a problem with it at https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues . Do not post private documents or phone numbers in public issues.

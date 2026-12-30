@@ -1,4 +1,3 @@
-
 # AnyRecall
 
 **Find what you saved, from what you remember.**
@@ -7,36 +6,30 @@ AnyRecall turns your screenshots, PDFs, notes, saved webpages and short recordin
 
 AnyRecall was called Campus Recall until 12 November 2026; older records keep that name.
 
-
-
-
-
 https://github.com/user-attachments/assets/69bf0032-89fb-40a4-a01a-e86cb54648ef
 
-
-
-
-
-[Try AnyRecall](https://campusrecall.indiasouthcentral.cloudapp.azure.com) · [Telegram bot](#telegram-bot) · [Install on your phone](#use-on-your-phone) · [Run locally](#run-locally)
+[Run locally](#run-locally) · [Host it on a campus server](docs/pilot/campus-hosting.md) · [Save from INSIIT and other apps](#save-from-insiit-and-other-apps) · [Install on your phone](#use-on-your-phone)
 
 - **Save the original.** Keep supported files and notes together, with a visible save confirmation and recent-saves library.
 - **Search from memory.** Describe the topic or visual appearance; results lead back to the saved source.
 - **Work offline.** After the one-time search setup, processing and retrieval run locally without inference API keys.
-- **Choose how to store it.** Local only needs no account. Optional IITGN Google sign-in turns on Auto-sync through Azure, and the Telegram bot saves into the same account.
+- **Choose how to store it.** Local only needs no account. Optional IITGN Google sign-in turns on Auto-sync, so your other devices have the same library, end-to-end encrypted if you want.
 
-Built by **Raj Modi, Chaitanya and Nakshatra**. A student project, not an official IIT Gandhinagar service. The hosted pilot runs until **6 December 2026, 17:47 IST**; export cloud originals before then.
+Built by **Raj Modi, Chaitanya and Nakshatra**. A student project, not an official IIT Gandhinagar service.
+
+**Status, 30 December 2026:** there is no public copy at the moment. The pilot on Azure ran from 6 November to 6 December 2026 and has ended. AnyRecall can now run on one campus server without a cloud account; that is built and tested, and waits for a server. It can also open from INSIIT with a note filled in; that ran on an Android phone on 29 December ([record](docs/verification/2026-12-29-insiit-phone.md)) and waits for INSIIT's team to review the patch. See [Host it on a campus server](docs/pilot/campus-hosting.md).
 
 ## Three ways to use it
 
-| Way                               | What it does                                                                                                                          | Account                |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
-| [The app](#the-app)               | Saves originals in the browser on your device and searches them there by meaning, also offline                                        | None                   |
-| [Auto-sync](#auto-sync-optional)  | Keeps the library of each device you include in one private cloud library, so your other devices list, search and open it             | IITGN Google sign-in   |
-| [The Telegram bot](#telegram-bot) | Saves what you send or forward in a chat into that same cloud library, searches it by meaning in the chat and sends the original back | The same IITGN account |
+| Way                               | What it does                                                                                                                                                          | Account                |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| [The app](#the-app)               | Saves originals in the browser on your device and searches them there by meaning, also offline                                                                        | None                   |
+| [Auto-sync](#auto-sync-optional)  | Keeps the library of each device you include in one private cloud library, so your other devices list, search and open it                                             | IITGN Google sign-in   |
+| [The Telegram bot](#telegram-bot) | Saved what you sent or forwarded in a chat into that same cloud library, searched it by meaning in the chat and sent the original back. It ended with the Azure pilot | The same IITGN account |
 
 ### The app
 
-Open the [live app](https://campusrecall.indiasouthcentral.cloudapp.azure.com) or [run it locally](#run-locally). Local only is the default: nothing leaves the device, and no account is needed.
+[Run it locally](#run-locally), or open the address of a server that hosts it. Local only is the default: nothing leaves the device, and no account is needed.
 
 1. **Save.** Add a file, a note or a webpage. The original is stored at once and can be opened again exactly as saved.
 2. **Set up search once.** In Settings choose **Download offline search** (about 445 MB per browser). Keep the app open while items are processed.
@@ -53,13 +46,24 @@ Open the [live app](https://campusrecall.indiasouthcentral.cloudapp.azure.com) o
 
 Convert HEIC, HEVC and MOV before import. Failed processing keeps the saved original and offers Retry. Web capture offers pasted text or inert HTML/PDF when direct fetch is blocked. Results are original sources and extracted excerpts; no generated answers or confidence percentages are shown. A missing match does not prove the item was never saved.
 
+### Save from INSIIT and other apps
+
+An announcement or event in another app can be saved without copying it. A link such as `https://recall.example.org/#/add?title=…&text=…` opens AnyRecall with the note already filled in, and it joins the library only when the student presses **Save locally**. A note they had already started is never replaced without asking, also after Android has closed its page. The text stays in the part of the address after the `#`, which browsers do not send to the site.
+
+- [The link format](docs/integration/save-link.md), for any campus app.
+- [AnyRecall in the INSIIT app](docs/integration/insiit/README.md): a patch that adds an AnyRecall tile to INSIIT's home screen and "Save to AnyRecall" to announcements and events. INSIIT's team has not reviewed it yet.
+
+A student who comes from INSIIT also gets one button that goes straight to Google sign-in. INSIIT does not sign them in and does not tell AnyRecall who they are.
+
 ### Auto-sync (optional)
 
-In Settings choose **Set up Auto-sync**, then **Sign in with Google** with an IITGN account, then **Include this device's library**. Nothing is uploaded before that last step. Included originals, their details and their search indexes go to a private cloud library (200 MB per account); every other signed-in device lists them, searches them on the device and opens or downloads the original. Extraction, embeddings and search stay on the device.
+In Settings choose **Set up Auto-sync**, then **Sign in with Google** with an IITGN account, then **Include this device's library**. Nothing is uploaded before that last step. Included originals, their details and their search indexes go to a private cloud library on the server (200 MB per account); every other signed-in device lists them, searches them on the device and opens or downloads the original. Extraction, embeddings and search stay on the device.
 
-You can keep an item offline, remove a download, pause sync on one device, delete an item from the cloud library, export the cloud originals, or remove the cloud library altogether. How it works: [pilot specification P01–P15](docs/pilot/SPEC.md) and [sync protocol](docs/pilot/protocol.md).
+You can keep an item offline, remove a download, pause sync on one device, delete an item from the cloud library, export the cloud originals, or remove the cloud library altogether. You can also turn on end-to-end encryption, so that the server stores only what your own devices can read. How it works: [pilot specification P01–P17 and E1–E8](docs/pilot/SPEC.md), [sync protocol](docs/pilot/protocol.md) and [encryption design](docs/pilot/e2ee-design.md).
 
 ## Telegram bot
+
+**The bot is off.** It ran on the Azure pilot, which ended on 6 December 2026, and a campus server does not run it. The rest of this section describes it as it ran.
 
 The Telegram bot saves into your AnyRecall cloud library from a chat, and searches it there. It is opt-in and separate from the app's local-only default. The pilot's bot is [@ANYRECALLBOT](https://t.me/ANYRECALLBOT). Read [the bot's privacy page](docs/pilot/telegram-privacy.md) first.
 
@@ -123,7 +127,7 @@ A WhatsApp channel is built on the same core: agree to its notice, forward photo
 
 ## Use on your phone
 
-Open the [live app](https://campusrecall.indiasouthcentral.cloudapp.azure.com), then install it from the browser:
+Installing needs an address with HTTPS, so a phone needs a server that hosts AnyRecall. Open that address, then install it from the browser:
 
 - **iPhone:** Safari → Share → Add to Home Screen → enable **Open as Web App** if shown → Add. [Apple's instructions](https://support.apple.com/guide/iphone/open-as-web-app-iphea86e5236/ios).
 - **Android:** Chrome → three-dot menu → Install app, or Install and create shortcut → Install. [Google's instructions](https://support.google.com/chrome/answer/9658361?co=GENIE.Platform%3DAndroid&hl=en).
@@ -153,7 +157,7 @@ For a quick check:
 3. To try sync, choose **Set up Auto-sync**, use a synthetic address such as `checker@iitgn.ac.in` under **Sign in (development)**, then **Include this device's library**.
 4. Open a second browser profile and use the same development address to check shared files, or another address to check isolation.
 
-This local stack is bound to `127.0.0.1` and uses development sign-in. It does not contact or change the deployed Azure pilot, and the Telegram and WhatsApp channels are off in it. Real Google sign-in, HTTPS and managed-identity storage are set up through the [deployment runbook](docs/pilot/deployment.md).
+This local stack is bound to `127.0.0.1` and uses development sign-in. It contacts no deployed server, and the Telegram and WhatsApp channels are off in it. For real Google sign-in and HTTPS, see [Host it on a campus server](docs/pilot/campus-hosting.md).
 
 Stop with `docker compose down`. Named volumes keep server data and the signing key for the next start. `docker compose down --volumes` resets the checker server and test-model cache; it does not clear a browser's local library. If port 4600 is busy, use `ANYRECALL_PORT=4601 docker compose up --build --wait` and open http://localhost:4601. Inspect startup failures with `docker compose logs`.
 
@@ -177,37 +181,40 @@ The command builds the test image, installs Chromium, downloads and verifies the
 - Pilot browser flows and real-model tests: cross-device retrieval, the engine host, and the bots' search and indexing replies.
 - Production artifact validation.
 
+One test is separate, because it starts containers of its own: `npm run test:pilot:campus` sets up the campus server. CI runs it too. How many students such a server can serve is measured by `npm run load:campus`, which takes about 25 minutes and is not part of CI.
+
 Failures exit nonzero; skipped or flaky suite results are rejected. Repeated runs reuse the model download cache. Reports, screenshots and earlier-run history go to the ignored **`test-evidence/docker/`**. The wrapper needs no host Node, browser installation or Docker socket. Stop its database and emulator afterward with `docker compose down`.
 
 **Native commands** (Node 24, `npm ci`, Playwright's Chromium, `npm run models:download`), with their latest results:
 
-| Command                                      | What it runs                                                                       |                                                    Result |
-| -------------------------------------------- | ---------------------------------------------------------------------------------- | --------------------------------------------------------: |
-| `npm run check`, `npm run format:check`      | TypeScript, ESLint, product copy rules, specification registry, Prettier           |                                                      pass |
-| `npm run test:fast`                          | Root unit and component tests (Vitest)                                             |                                                205 passed |
-| `npm run build`, then `npm run test:browser` | Root Chromium tests of the production build                                        |                                                 66 passed |
-| `npm run test:acceptance`                    | Root acceptance with the real models                                               |                                                 12 passed |
-| `npm run test:pilot`                         | Pilot server, sync, Telegram and WhatsApp tests on memory stores                   | 511 passed, 30 skipped (they need PostgreSQL and Azurite) |
-| `npm run test:pilot:storage`                 | The same pilot tests on memory stores and on PostgreSQL and Azurite (needs Docker) |                                                720 passed |
-| `npm run test:pilot:e2e`                     | Pilot Chromium flows, including the Telegram and WhatsApp links                    |                                                 22 passed |
-| `npm run test:pilot:models`                  | Pilot tests with the real models (builds the engine host)                          |                                                  7 passed |
-| `node scripts/check-release.mjs dist /`      | Validates the built `dist/` as a release artifact                                  |                                                      pass |
+| Command                                      | What it runs                                                                                               |                                                    Result |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------: |
+| `npm run check`, `npm run format:check`      | TypeScript, ESLint, product copy rules, specification registry, Prettier                                   |                                                      pass |
+| `npm run test:fast`                          | Root unit and component tests (Vitest)                                                                     |                                                279 passed |
+| `npm run build`, then `npm run test:browser` | Root Chromium tests of the production build                                                                |                                                 79 passed |
+| `npm run test:acceptance`                    | Root acceptance with the real models                                                                       |                                                 12 passed |
+| `npm run test:pilot`                         | Pilot server, sync, Telegram and WhatsApp tests on memory stores                                           | 949 passed, 76 skipped (they need PostgreSQL and Azurite) |
+| `npm run test:pilot:storage`                 | The same pilot tests on memory stores and on PostgreSQL and Azurite (needs Docker)                         |                                              1,221 passed |
+| `npm run test:pilot:e2e`                     | Pilot Chromium flows, including the Telegram and WhatsApp links                                            |                                                 35 passed |
+| `npm run test:pilot:models`                  | Pilot tests with the real models (builds the engine host)                                                  |                                                  7 passed |
+| `npm run test:pilot:campus`                  | The [campus server](docs/pilot/campus-hosting.md) from first start to restore, behind nginx (needs Docker) |                                                  9 passed |
+| `node scripts/check-release.mjs dist /`      | Validates the built `dist/` as a release artifact                                                          |                                                      pass |
 
-The results are from a native run on 12 November 2026 on an Apple Silicon Mac with Node 26.11.1 (CI and the Docker image use Node 24), with no failures.
+The results are from GitHub's run on 30 December 2026, on Linux with Node 24, with no failures. Only `npm run test:pilot` ran on an Apple Silicon Mac with Node 26.11.1: on GitHub its tests are part of `test:pilot:storage`.
 
-`npm test` runs the fast, browser and acceptance suites in turn. The specification is [SPEC.md](SPEC.md), statements S1 to S16; [tests/spec/coverage.json](tests/spec/coverage.json) maps each statement to its tests, and `npm run spec:summary` reports S1 to S15 from the latest run. Earlier dated runs are in the [verification index](docs/verification/README.md), including the [8 November Docker checker run](docs/verification/2026-11-08-checker.md). Retrieval fixtures are consumed regression data, not a general accuracy estimate. Automated tests use development sign-in and stand-ins for Google, Telegram and Meta; results on real phones are the owner's reports in the [7 November phone check](docs/pilot/2026-11-07-phone-check.md) and the 12 November Telegram check above.
+`npm test` runs the fast, browser and acceptance suites in turn. The specification is [SPEC.md](SPEC.md), statements S1 to S17; [tests/spec/coverage.json](tests/spec/coverage.json) maps each statement to its tests, and `npm run spec:summary` reports S1 to S15 from the latest run. Earlier dated runs are in the [verification index](docs/verification/README.md), including the [8 November Docker checker run](docs/verification/2026-11-08-checker.md). Retrieval fixtures are consumed regression data, not a general accuracy estimate. Automated tests use development sign-in and stand-ins for Google, Telegram and Meta; results on real phones are the owner's reports in the [7 November phone check](docs/pilot/2026-11-07-phone-check.md) and the 12 November Telegram check above.
 
 ## Privacy
 
 Local only is the default. Each browser and device keeps its own IndexedDB library and cached models. After setup, extraction, embeddings and search stay on the device. Webpage capture, external links, sign-in and opted-in sync use the network.
 
-Auto-sync stores included originals, their details and search indexes in private Azure account storage. It is not end-to-end encrypted; authorized operators can access stored content. The Telegram and WhatsApp bots store and index on the pilot server, and chats with them are not end-to-end encrypted. Browser clearing, storage eviction or device failure can remove local data. Export important originals through Settings; ZIP backups are unencrypted and omit models and embeddings.
+Auto-sync stores included originals, their details and search indexes on the server you use. Whoever runs that server can access them unless you turn on end-to-end encryption in Settings. The Telegram bot stored and indexed on the Azure server, and chats with it were not end-to-end encrypted. Browser clearing, storage eviction or device failure can remove local data. Export important originals through Settings; ZIP backups are unencrypted and omit models and embeddings.
 
-The hosted pilot's export deadline is **6 December 2026, 17:47 IST (12:17 UTC)**. Automatic VM deallocation stops compute then; storage, disk and IP cleanup follow the disclosed retention process. Read the [pilot Privacy Policy](docs/pilot/privacy-policy.md), [Terms](docs/pilot/terms-and-conditions.md), the [Telegram](docs/pilot/telegram-privacy.md) and [WhatsApp](docs/pilot/whatsapp-privacy.md) privacy pages and the [third-party notices](THIRD_PARTY_NOTICES.md).
+The Azure pilot ended on 6 December 2026 at 17:47 IST (12:17 UTC), and what it stored is deleted after the recovery period its policy named. Read the [Privacy Policy](docs/pilot/privacy-policy.md), [Terms](docs/pilot/terms-and-conditions.md), the [Telegram](docs/pilot/telegram-privacy.md) and [WhatsApp](docs/pilot/whatsapp-privacy.md) privacy pages and the [third-party notices](THIRD_PARTY_NOTICES.md).
 
 ## Architecture
 
-The app is a React, Vite and TypeScript PWA. Its library is an IndexedDB database on the device, and extraction, embeddings and ranking run in the browser with pinned models, so search needs no server. The pilot server adds accounts: a Node API with PostgreSQL, private Azure Blob storage and Caddy for HTTPS, with Google sign-in for IITGN accounts. For the bots, the server runs the app's own engine in headless Chromium (the engine host), so an item saved in a chat gets the same index a device would make. The root Compose file replaces Azure and Google with local Azurite and development sign-in for checking.
+The app is a React, Vite and TypeScript PWA. Its library is an IndexedDB database on the device, and extraction, embeddings and ranking run in the browser with pinned models, so search needs no server. The optional server adds accounts: a Node API with PostgreSQL and Google sign-in for IITGN accounts. On a campus server it keeps files in a folder and runs behind the nginx already there; on Azure it used Blob storage and Caddy. For the bots, the server runs the app's own engine in headless Chromium (the engine host), so an item saved in a chat gets the same index a device would make. The root Compose file replaces Azure and Google with local Azurite and development sign-in for checking.
 
 | Area                                              | Location                                                                 |
 | ------------------------------------------------- | ------------------------------------------------------------------------ |
@@ -219,9 +226,12 @@ The app is a React, Vite and TypeScript PWA. Its library is an IndexedDB databas
 | Account API, durable stores, backups              | `pilot/server/`                                                          |
 | Telegram and WhatsApp channels, their shared core | `pilot/server/telegram/`, `pilot/server/whatsapp/`, `pilot/server/chat/` |
 | Engine host page for server indexing              | `pilot/engine-host/`                                                     |
-| Containers and Azure deployment                   | `pilot/deploy/`, `pilot/azure/`                                          |
+| Containers and the campus server setup            | `pilot/deploy/`, `pilot/deploy/campus/`                                  |
+| Azure deployment (ended)                          | `pilot/azure/`                                                           |
+| Links from other apps, and the INSIIT patch       | `src/app/saveLink.ts`, `docs/integration/`                               |
+| Notes that are started and not saved              | `src/app/unsavedNote.ts`                                                 |
 
-The site address, the container image and the server's paths keep the earlier name (`campusrecall…`, `campus-recall…`); they are deployment names, not the product's.
+The Azure pilot's address, container image and paths kept the earlier name (`campusrecall…`, `campus-recall…`); they are deployment names, not the product's.
 
 ## Course requirements
 
@@ -230,7 +240,7 @@ Developed for the **CS437 Vibe Coding Hackathon, IIT Gandhinagar, 2026–27 Seme
 | Requirement                                 | Project evidence                                                                                                                                                                                                                                                                                                             |
 | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Real users and interview-based requirements | [SPEC.md](SPEC.md), [Suhani's interview](docs/user/U01.md), [Bhavya's interview](docs/user/U02.md)                                                                                                                                                                                                                           |
-| Independently testable behavior             | Local-only **S1–S16** specification and [test coverage registry](tests/spec/coverage.json); pilot [P01–P15, W1–W9 and T1–T9](docs/pilot/SPEC.md)                                                                                                                                                                             |
+| Independently testable behavior             | Local-only **S1–S17** specification and [test coverage registry](tests/spec/coverage.json); pilot [P01–P17, E1–E8, W1–W9 and T1–T9](docs/pilot/SPEC.md)                                                                                                                                                                      |
 | One command to run, one to test             | `docker compose up --build --wait` and `./test.sh`; no host Node/npm or cloud credentials needed                                                                                                                                                                                                                             |
 | Integration history                         | [Original integration PR #6](https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/pull/6), [pilot PR #35](https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/pull/35) and [Docker/README PR #36](https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/pull/36); PRs #35 and #36 merged 8 November. |
 | Recorded AI assistance                      | [Project AI-use notes](docs/ai-use.md); members also keep their course lab notes                                                                                                                                                                                                                                             |

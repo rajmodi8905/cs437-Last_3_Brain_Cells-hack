@@ -7,10 +7,12 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { cleanUpPilot, createPilotHandler } from './app';
 import { loadConfig } from './config';
-import { backupDatabase, pruneBackups } from './backup';
-import { AzureBlobObjectStore, managedIdentityCredential } from './blob';
+import { backUpWhenDue } from './backup';
+import { removeLeftOverFiles } from './left-over-files';
 import { MemoryObjectStore, MemoryPilotStore } from './memory';
+import { openObjectStores } from './open-stores';
 import { PostgresPilotStore } from './postgres';
+import { withSecurityHeaders } from './security-headers';
 import { createStaticHandler } from './static';
 import { googleKeySource, staticKeySource } from './tokens';
 import { startWhatsAppBot } from './whatsapp/conversation';
@@ -67,19 +69,11 @@ const store =
         schema: storage.schema,
       })
     : new MemoryPilotStore();
-const openContainer = (container: string) =>
-  storage.kind === 'durable'
-    ? AzureBlobObjectStore.open(
-        'connectionString' in storage.blob
-          ? { connectionString: storage.blob.connectionString, container }
-          : {
-              accountUrl: storage.blob.accountUrl,
-              container,
-              credential: managedIdentityCredential({ clientId: storage.blob.clientId }),
-            },
-      )
-    : Promise.resolve(new MemoryObjectStore());
-const objects = await openContainer(storage.kind === 'durable' ? storage.blob.container : '');
+const stores =
+  storage.kind === 'durable' && store instanceof PostgresPilotStore
+    ? await openObjectStores(storage, () => store.isEmpty())
+    : undefined;
+const objects = stores?.objects ?? new MemoryObjectStore();
 
 // The opt-in WhatsApp channel (docs/pilot/whatsapp.md), only with its settings. Its bot state
 // lives next to the pilot's own: PostgreSQL with durable storage, memory otherwise.
@@ -135,10 +129,21 @@ const api = createPilotHandler({
   store,
   objects,
   quotaBytes: config.quotaBytes,
+  hosting: config.hosting,
   devSigner,
   google: config.clientSecret ? { clientSecret: config.clientSecret } : undefined,
   trustProxy: config.trustProxy,
-  limits: { signInBurst: config.signInPerMinute, signInPerMinute: config.signInPerMinute },
+  limits: {
+    signInBurst: config.signInPerMinute,
+    signInPerMinute: config.signInPerMinute,
+    // A minute's worth at once, as with the defaults.
+    ...(config.requestsPerSecond
+      ? {
+          addressBurst: config.requestsPerSecond * 60,
+          addressPerSecond: config.requestsPerSecond,
+        }
+      : {}),
+  },
   ...(whatsapp && bot
     ? {
         whatsapp: {
@@ -174,13 +179,19 @@ const api = createPilotHandler({
       }
     : {}),
 });
-const server = createServer(createStaticHandler(config.staticDir, api));
+const server = createServer(
+  withSecurityHeaders(config.origin, createStaticHandler(config.staticDir, api)),
+);
 server.listen(config.port, config.host, () => {
   console.log(`Pilot server on ${config.origin} (listening on ${config.host}:${config.port}).`);
   console.log(
-    storage.kind === 'durable'
-      ? `Storage: PostgreSQL (schema ${storage.schema}) and Azure Blob (container ${storage.blob.container}).`
-      : 'Storage is in memory only: everything is lost when the server stops.',
+    storage.kind !== 'durable'
+      ? 'Storage is in memory only: everything is lost when the server stops.'
+      : `Storage: PostgreSQL (schema ${storage.schema}) and ${
+          'files' in storage
+            ? `files in ${storage.files.dir}`
+            : `Azure Blob (container ${storage.blob.container})`
+        }.`,
   );
   if (devKey) console.log('Development sign-in is on: any typed IITGN email can sign in.');
   if (whatsapp)
@@ -226,20 +237,34 @@ const cleanUp = async () => {
 void cleanUp();
 setInterval(cleanUp, 10 * 60_000).unref();
 
-// Database backups: one at start-up, then on the configured schedule, keeping the newest few.
-if (storage.kind === 'durable' && store instanceof PostgresPilotStore) {
-  const target = await openContainer(storage.backup.container);
+// Once a day, files that were left although nothing needs them. The first time is an hour after the
+// start: until then, an operator who restored the wrong backup can stop the server.
+const removeLeftOvers = async () => {
+  try {
+    const removed = await removeLeftOverFiles({ store, objects });
+    if (removed) console.log(`Removed ${removed} files that no item needs any more.`);
+  } catch (cause) {
+    console.error('Looking for left-over files failed', cause);
+  }
+};
+setTimeout(removeLeftOvers, 3600_000).unref();
+setInterval(removeLeftOvers, 24 * 3600_000).unref();
+
+// Database backups on the configured schedule, keeping the newest few.
+if (storage.kind === 'durable' && stores && store instanceof PostgresPilotStore) {
+  const target = stores.backups;
+  const { everyHours, keep } = storage.backup;
+  const everyMs = everyHours * 3600_000;
   const backUp = async () => {
     try {
-      const { key } = await backupDatabase({ store, target });
-      const removed = await pruneBackups(target, storage.backup.keep);
-      console.log(`Backup ${key} stored; ${removed.length} older removed.`);
+      const made = await backUpWhenDue({ store, target, everyMs, keep });
+      if (made) console.log(`Backup ${made.key} stored; ${made.removed.length} older removed.`);
     } catch (cause) {
       console.error('Pilot backup failed', cause);
     }
   };
   void backUp();
-  setInterval(backUp, storage.backup.everyHours * 3600_000).unref();
+  setInterval(backUp, Math.min(everyMs, 10 * 60_000)).unref();
 }
 
 // The chat bots: the engine host (headless Chromium with the app's engine) is started once for

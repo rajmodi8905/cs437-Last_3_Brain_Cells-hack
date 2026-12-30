@@ -18,6 +18,23 @@
   color: var(--bad);
   font-weight: 500;
 }
+/* A long text wraps; the buttons beside it do not. */
+.notice > .text-button {
+  flex: none;
+}
+@media (min-width: 641px) {
+  .notice > .button-row {
+    flex: none;
+    align-items: center;
+  }
+  /* Where they would leave the text too narrow to read, they go below it. */
+  .notice:has(> .button-row) {
+    flex-wrap: wrap;
+  }
+  .notice > span:not(.button-row) {
+    flex: 1 1 240px;
+  }
+}
 /* The raw text behind a plain error, kept for a bug report. */
 .error-detail {
   margin-top: 6px;
@@ -146,7 +163,7 @@
 .toast .icon-button:focus-visible {
   outline-color: var(--paper);
 }
-/* The one install offer after a save (Chromium only). */
+/* The one offer on the Library: signing in after INSIIT, or installing after a save. */
 .install-offer {
   flex-wrap: wrap;
 }

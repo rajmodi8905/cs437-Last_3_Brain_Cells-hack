@@ -1,5 +1,7 @@
 # Telegram channel
 
+**No server runs this bot now.** It ended with the Azure pilot on 6 December 2026; the campus server setup leaves it out.
+
 Students open the team's Telegram bot, tap Start and log in with their IITGN Google account. From then on the pilot server stores each supported file or note they send as an ordinary cloud item in that account's own cloud library (the one the app's Auto-sync uses, so the items appear in the app), indexes it with the app's own engine, answers typed searches over the whole library in the chat with result buttons that send the original back, and opens the account in the app from a one-time link. Nothing is stored or searched before login. It runs on the same core as the WhatsApp channel ([whatsapp.md](whatsapp.md)); the statements are T1 to T9 in [SPEC.md](SPEC.md). The channel was deployed on the Azure pilot on 12 November 2026 ([Checked on the pilot](#checked-on-the-pilot)).
 
 The channel is on only when its settings are given (below). Without them the server behaves as before and the Telegram paths answer `NOT_FOUND`. WhatsApp and Telegram can run alone or together; the engine host is started once for both. BotFather setup and a local trial are in [telegram-setup.md](telegram-setup.md), deployment in [deployment.md](deployment.md) and the privacy page the bot links to in [telegram-privacy.md](telegram-privacy.md).

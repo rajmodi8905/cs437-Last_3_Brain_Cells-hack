@@ -4,7 +4,7 @@
 // `DELETE /items/{id}` does (a tombstone at the next revision in the change feed, so other devices
 // remove it too, then its original and index objects).
 import { decideWrite } from '../../contract';
-import type { ObjectStore, PilotStore } from '../store';
+import { publishDeletion, type ObjectStore, type PilotStore } from '../store';
 import { runAfterCommit } from '../vault-reset';
 import type { BotStore } from '../whatsapp/store';
 import { telegramUserLock, type TelegramLink, type TelegramStateStore } from './store';
@@ -25,19 +25,7 @@ export async function deleteItemAsOwner(
   const decision = decideWrite(current, { type: 'delete', expectedRevision: current.revision });
   if (decision.action === 'reject') return false;
   const { epoch } = await store.vault(ownerKey);
-  await store.publish(
-    ownerKey,
-    {
-      ...current,
-      revision: decision.nextRevision,
-      deleted: true,
-      objectKey: undefined,
-      indexObjectKey: undefined,
-      indexBytes: undefined,
-      index: undefined,
-    },
-    epoch,
-  );
+  await publishDeletion(store, ownerKey, current, decision.nextRevision, epoch);
   // Objects go only after the tombstone is written, as for the API.
   for (const key of [current.objectKey, current.indexObjectKey])
     if (key?.startsWith(`${ownerKey}/`)) {

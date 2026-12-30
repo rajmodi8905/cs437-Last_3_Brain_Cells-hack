@@ -29,6 +29,10 @@ const stamp = (ms: number) =>
     .replace(/\.\d{3}Z$/, 'Z')
     .replaceAll(':', '-');
 const manifestKey = (key: string) => key.replace(/\.jsonl\.gz$/, '.json');
+async function readManifest(source: ObjectStore, key: string) {
+  const bytes = await source.get(manifestKey(key));
+  return bytes && (JSON.parse(new TextDecoder().decode(bytes)) as BackupManifest);
+}
 const json = (value: unknown) => new TextEncoder().encode(JSON.stringify(value, null, 2));
 
 /** Takes a backup and stores it with its manifest; returns where it went. */
@@ -81,14 +85,56 @@ export async function listBackups(target: ObjectStore) {
     .reverse();
 }
 
-/** Deletes all but the newest `keep` backups; returns the deleted backups' data keys. */
-export async function pruneBackups(target: ObjectStore, keep: number) {
-  const old = (await listBackups(target)).slice(keep);
+/** When a backup was made, from its key. */
+function madeAt(key: string) {
+  const [day, time] = DATA.exec(key)![1].split('T');
+  return Date.parse(`${day}T${time.replaceAll('-', ':')}`);
+}
+
+/**
+ * When the last backup was made, if this code can restore it. One dated in the future, from while
+ * the clock was wrong, is not the last; one from before an upgrade of the database cannot be
+ * restored any more.
+ */
+async function lastUsableBackup(target: ObjectStore, now: number) {
+  const last = (await listBackups(target)).find((key) => madeAt(key) <= now);
+  if (!last) return undefined;
+  const manifest = await readManifest(target, last).catch(() => undefined);
+  return manifest?.databaseVersion === DATABASE_VERSION ? madeAt(last) : undefined;
+}
+
+/**
+ * Deletes all but the newest `keep` backups; returns the deleted backups' data keys. Those dated in
+ * the future are from while the clock was wrong, so they are older than the one just made and go
+ * first. As the newest, they would push out every new backup right after it was made.
+ */
+export async function pruneBackups(target: ObjectStore, keep: number, now = Date.now()) {
+  const keys = await listBackups(target);
+  const inFuture = (key: string) => madeAt(key) > now;
+  const old = [...keys.filter((key) => !inFuture(key)), ...keys.filter(inFuture)].slice(keep);
   for (const key of old) {
     await target.delete(manifestKey(key));
     await target.delete(key);
   }
   return old;
+}
+
+/**
+ * Makes a backup when the last usable one is `everyMs` old, and keeps the newest `keep`. Without
+ * that check, a server that keeps restarting would soon push out every older backup.
+ */
+export async function backUpWhenDue(options: {
+  store: PostgresPilotStore;
+  target: ObjectStore;
+  everyMs: number;
+  keep: number;
+  now?: () => number;
+}) {
+  const { store, target, everyMs, keep, now = Date.now } = options;
+  const last = await lastUsableBackup(target, now());
+  if (last !== undefined && now() - last < everyMs) return undefined;
+  const { key } = await backupDatabase({ store, target, now });
+  return { key, removed: await pruneBackups(target, keep, now()) };
 }
 
 /**
@@ -102,10 +148,9 @@ export async function restoreDatabase(options: {
   schema?: string;
 }) {
   if (!DATA.test(options.key)) throw new Error('Not a database backup key.');
-  const manifestBytes = await options.source.get(manifestKey(options.key));
+  const manifest = await readManifest(options.source, options.key);
   const data = await options.source.get(options.key);
-  if (!manifestBytes || !data) throw new Error('This backup is incomplete or missing.');
-  const manifest = JSON.parse(new TextDecoder().decode(manifestBytes)) as BackupManifest;
+  if (!manifest || !data) throw new Error('This backup is incomplete or missing.');
   if (manifest.format !== FORMAT || manifest.version !== 1)
     throw new Error('This is not a pilot database backup.');
   if (createHash('sha256').update(data).digest('hex') !== manifest.sha256)

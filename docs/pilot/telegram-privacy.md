@@ -1,6 +1,8 @@
 # AnyRecall on Telegram: privacy
 
-Pilot version 2.4 · Updated 23 November 2026
+Pilot version 2.5 · Updated 26 December 2026
+
+**The bot is off since 6 December 2026.** This page says how it handled your data while it ran.
 
 This page is for students who use the AnyRecall bot on Telegram. It adds to the pilot Privacy Policy (docs/pilot/privacy-policy.md in the repository) and does not change it for anyone else. AnyRecall is a student project, not an official IIT Gandhinagar service. Using the bot is your choice: if you never open it, nothing on this page applies to you.
 
@@ -48,8 +50,8 @@ The AnyRecall app's own promise is unchanged: for students who do not use the bo
 
 ## Pilot end
 
-The pilot ends on 6 December 2026 at 17:47 IST (12:17 UTC). The bot stops answering then. Open your library in the app and export anything you need before that date.
+The pilot ended on 6 December 2026 at 17:47 IST (12:17 UTC), and the bot stopped answering then. What it stored can no longer be opened, and the team deletes it after the recovery period named above. Your chat stays with Telegram until you delete it there.
 
 ## Contact
 
-Send `/help` to the bot for the team's contact email, or report a problem at https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues . Do not post private documents, user IDs or usernames in public issues.
+The bot no longer answers, so ask a member of the project team at their IITGN address about data it stored, or report a problem at https://github.com/rajmodi8905/cs437-Last_3_Brain_Cells-hack/issues . Do not post private documents, user IDs or usernames in public issues.

@@ -16,6 +16,12 @@ interface Row extends SyncSnapshot {
   id: 'state';
 }
 
+function fromRow(row?: Row): SyncSnapshot {
+  if (!row) return emptySnapshot();
+  const { id: _id, ...snapshot } = row;
+  return snapshot;
+}
+
 class SyncStateDatabase extends Dexie {
   state!: Table<Row, string>;
   remote!: Table<RemoteIndexEntry & { globalId: string }, string>;
@@ -45,14 +51,18 @@ export class IndexedDbSyncStateStore implements SyncStateStore {
   }
 
   async load(): Promise<SyncSnapshot> {
-    const row = await this.database.state.get('state');
-    if (!row) return emptySnapshot();
-    const { id: _id, ...snapshot } = row;
-    return snapshot;
+    return fromRow(await this.database.state.get('state'));
   }
 
   async save(snapshot: SyncSnapshot) {
     await this.database.state.put({ ...snapshot, id: 'state' });
+  }
+
+  async update(change: (stored: SyncSnapshot) => SyncSnapshot) {
+    const { state } = this.database;
+    await this.database.transaction('rw', state, async () => {
+      await state.put({ ...change(fromRow(await state.get('state'))), id: 'state' });
+    });
   }
 
   /** Downloaded cloud indexes for this account, in the same database. */

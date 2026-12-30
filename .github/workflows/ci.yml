@@ -5,6 +5,9 @@ on:
     branches: [main]
 permissions:
   contents: read
+env:
+  # Without this, npm ci also downloads 236 MB for NVIDIA graphics cards. The models run in the browser.
+  ONNXRUNTIME_NODE_INSTALL: skip
 # Each suite is its own job and check. "checks" keeps the previous check name and passes only
 # when every suite job succeeded and every S1-S15 statement has executed, passing mapped tests.
 jobs:
@@ -129,10 +132,25 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  campus:
+    name: Campus server deployment
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Builds the server image, then runs pilot/deploy/campus behind nginx with real Linux file
+      # ownership: restart, missing disk, backup and restore on a second server.
+      - run: npm run test:pilot:campus
+
   checks:
     name: checks
     if: always()
-    needs: [static, browser, acceptance, pilot]
+    needs: [static, browser, acceptance, pilot, campus]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -158,11 +176,12 @@ jobs:
           BROWSER: ${{ needs.browser.result }}
           ACCEPTANCE: ${{ needs.acceptance.result }}
           PILOT: ${{ needs.pilot.result }}
+          CAMPUS: ${{ needs.campus.result }}
         run: |
           status=0
           {
             echo '### Suite jobs'
-            for pair in "Static and fast checks=$STATIC" "Production browser tests=$BROWSER" "Actual-model acceptance=$ACCEPTANCE" "Pilot storage, browser and model tests=$PILOT"; do
+            for pair in "Static and fast checks=$STATIC" "Production browser tests=$BROWSER" "Actual-model acceptance=$ACCEPTANCE" "Pilot storage, browser and model tests=$PILOT" "Campus server deployment=$CAMPUS"; do
               echo "- ${pair%%=*}: ${pair#*=}"
               [ "${pair#*=}" = success ] || status=1
             done

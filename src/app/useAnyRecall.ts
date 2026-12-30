@@ -389,17 +389,20 @@ export function useAnyRecall(services: AnyRecallServices) {
     setFilter(kind);
     if (screen === 'search' && searched) void runSearch(undefined, { kind });
   };
-  const saved = (savedItems: LibraryItem[], warning?: string) => {
+  /** `stay`: something else is waiting on Add, so the Library does not open. */
+  const saved = (savedItems: LibraryItem[], warning?: string, stay = false) => {
     setFilter(undefined);
     setStatusFilter('');
-    // The warning belongs to the Library screen this save opens.
-    if (warning) fail(warning, 'library');
-    else setError('');
+    // Add's own words, with the names of files, so nothing in it is taken for a technical text.
+    // It belongs to the screen this save leads to.
+    setScreenError(warning ? { message: warning, screen: stay ? 'add' : 'library' } : NO_ERROR);
+    // It is at the top, and the student may be further down the library by now.
+    if (warning) window.scrollTo(0, 0);
     notify(
       `${savedItems.length === 1 ? 'Saved locally' : `${savedItems.length} items saved locally`}. ${engine.ready ? 'Processing for search.' : 'Set up offline search when you are ready.'}`,
     );
     for (const value of savedItems) void engine.indexItem(value.id);
-    navigate('library');
+    if (!stay) navigate('library');
     setSavedThisSession(true);
     // Silent in Chromium; the Settings storage section shows the result.
     void keepLibrary()

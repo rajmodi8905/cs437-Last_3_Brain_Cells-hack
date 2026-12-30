@@ -52,6 +52,10 @@ export function EncryptionPanel({
   const [pairingInput, setPairingInput] = useState('');
   const [pairing, setPairing] = useState<Pairing>();
   const polling = useRef(false);
+  const endSetup = () => {
+    setSetupCode(undefined);
+    setTypedGroup('');
+  };
 
   const act =
     (work: () => Promise<unknown>, message = plainMessage) =>
@@ -148,9 +152,9 @@ export function EncryptionPanel({
       {!encryption.on && !setupCode && (
         <>
           <p>
-            Off. Cloud copies are encrypted in storage, but the pilot service can read them. Turn
-            this on to encrypt originals, titles and search data on your devices before they are
-            uploaded.
+            Off. Cloud copies are encrypted in storage only if whoever runs the server set that up,
+            and they can read them either way. Turn this on to encrypt originals, titles and search
+            data on your devices before they are uploaded.
           </p>
           <button
             className="button secondary"
@@ -167,9 +171,14 @@ export function EncryptionPanel({
           onSubmit={(e) => {
             e.preventDefault();
             void act(async () => {
-              await controller.turnOnEncryption();
-              setSetupCode(undefined);
-              setTypedGroup('');
+              try {
+                await controller.turnOnEncryption(setupCode);
+              } catch (cause) {
+                // Without an answer the same code is tried again. A refused one is of no use.
+                if (!(await controller.isPrepared(setupCode))) endSetup();
+                throw cause;
+              }
+              endSetup();
               notify('End-to-end encryption is on. New items are encrypted before upload.');
             })();
           }}
@@ -205,15 +214,7 @@ export function EncryptionPanel({
             >
               Turn on encryption
             </button>
-            <button
-              type="button"
-              className="button secondary"
-              disabled={busy}
-              onClick={() => {
-                setSetupCode(undefined);
-                setTypedGroup('');
-              }}
-            >
+            <button type="button" className="button secondary" disabled={busy} onClick={endSetup}>
               Cancel
             </button>
           </div>
@@ -390,6 +391,10 @@ export function IncludeLibrary({
   const [encrypt, setEncrypt] = useState(false);
   const [setupCode, setSetupCode] = useState<string>();
   const [typedGroup, setTypedGroup] = useState('');
+  const endSetup = () => {
+    setSetupCode(undefined);
+    setTypedGroup('');
+  };
   const act = (work: () => Promise<unknown>) => async () => {
     setBusy(true);
     setError('');
@@ -408,10 +413,16 @@ export function IncludeLibrary({
         onSubmit={(e) => {
           e.preventDefault();
           void act(async () => {
-            if (await controller.includeEncrypted())
-              notify(
-                'Your library is included and end-to-end encrypted. Changes on this device now sync.',
-              );
+            try {
+              if (await controller.includeEncrypted(setupCode))
+                notify(
+                  'Your library is included and end-to-end encrypted. Changes on this device now sync.',
+                );
+            } catch (cause) {
+              // Without an answer the same code is tried again. A refused one is of no use.
+              if (!(await controller.isPrepared(setupCode))) endSetup();
+              throw cause;
+            }
           })();
         }}
       >
@@ -440,15 +451,7 @@ export function IncludeLibrary({
           >
             Include and encrypt
           </button>
-          <button
-            type="button"
-            className="button secondary"
-            disabled={busy}
-            onClick={() => {
-              setSetupCode(undefined);
-              setTypedGroup('');
-            }}
-          >
+          <button type="button" className="button secondary" disabled={busy} onClick={endSetup}>
             Cancel
           </button>
         </div>

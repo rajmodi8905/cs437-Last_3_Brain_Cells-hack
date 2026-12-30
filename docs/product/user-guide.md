@@ -4,7 +4,7 @@ AnyRecall keeps a separate personal library in each browser and on each device. 
 
 ## Save an original
 
-Open **Add to library**. Choose supported files, enter a note, or capture a public webpage. You may leave the title blank. File batches use the original filenames for identification. Wait for **Saved locally** before closing or reloading. This confirms storage, not search readiness.
+Open **Add to library**. Choose supported files, enter a note, or capture a public webpage. You may leave the title blank. File batches use the original filenames for identification. Wait for **Saved locally** before closing or reloading. This confirms storage, not search readiness. If the page closes before that, what you typed is on Add again next time; files have to be chosen again. A save takes only the tab you are on: what you started on another tab stays on Add.
 
 The Library lists recent saves, including queued and failed items. Filter by file type or processing status. Open an item at any time to read its preserved original. Rename changes its display title and queues a new index generation; original bytes remain unchanged.
 

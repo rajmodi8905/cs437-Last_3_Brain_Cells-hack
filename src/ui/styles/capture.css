@@ -121,6 +121,10 @@ label > .muted {
   line-height: 1.5;
   margin-bottom: 18px;
 }
+.remove-all {
+  display: flex;
+  margin-left: auto;
+}
 .selected-files {
   list-style: none;
   padding: 0;

@@ -6,6 +6,7 @@ import { enterViewer } from '../../src/app/viewerHistory';
 import { bytes } from '../../src/ui/hooks';
 import { getAutoSync, syncSummary } from '../client/autosync';
 import { EncryptionPanel, IncludeLibrary } from './EncryptionPanel';
+import { HostingNotice } from './HostingNotice';
 
 const kindNames: Record<string, string> = {
   image: 'Image',
@@ -34,6 +35,21 @@ export function AutoSyncSection({
   const [exportStatus, setExportStatus] = useState('');
   const [confirming, setConfirming] = useState<string>();
   const [removeLocalCopies, setRemoveLocalCopies] = useState(false);
+  const [account, setAccount] = useState(view.email);
+  const [library, setLibrary] = useState(view.epoch);
+  // What was begun for one account, such as a removal to confirm, is not for the next one.
+  if (account !== view.email) {
+    setAccount(view.email);
+    setActionError('');
+    setExportStatus('');
+    setConfirming(undefined);
+    setRemoveLocalCopies(false);
+  }
+  // Nor is a removal for the library that follows one that was removed in another tab.
+  if (library !== view.epoch) {
+    setLibrary(view.epoch);
+    setConfirming(undefined);
+  }
   const section = useRef<HTMLElement>(null);
   useEffect(() => {
     void controller.start();
@@ -42,20 +58,71 @@ export function AutoSyncSection({
   useEffect(() => {
     if (view.signInResult) section.current?.scrollIntoView({ block: 'start' });
   }, [view.signInResult]);
-  const act = (work: () => Promise<unknown>) => async () => {
-    setBusy(true);
+  const attempt = async (work: () => Promise<unknown>) => {
     setActionError('');
     try {
       await work();
     } catch (cause) {
       setActionError(plainMessage(cause));
-    } finally {
-      setBusy(false);
     }
   };
+  const act = (work: () => Promise<unknown>) => async () => {
+    setBusy(true);
+    await attempt(work);
+    setBusy(false);
+  };
+  /** A sync can take long, and it can be paused or signed out of, so it holds nothing up. */
+  const sync = (work: () => Promise<unknown>) => () => void attempt(work);
   const signedIn = view.status === 'signed-in';
   const on = signedIn && view.included && !view.paused && !view.needsResync;
   const error = actionError || view.error;
+  const tryAgain = (
+    <button className="button secondary" disabled={busy} onClick={act(() => controller.activate())}>
+      Try again
+    </button>
+  );
+  const keptItems = view.cloudOnly.filter((item) => view.offlineIds.includes(item.globalId));
+  const keptOffline = keptItems.length > 0 && (
+    <>
+      <h3 id="kept-offline-title">Kept offline</h3>
+      <ul className="cloud-library" aria-labelledby="kept-offline-title">
+        {keptItems.map((item) => (
+          <li key={item.globalId}>
+            <div className="cloud-item-copy">
+              <strong className="cloud-item-title">{item.title}</strong>
+              <span className="item-meta">
+                {kindNames[item.kind ?? ''] ?? 'Item'} · {bytes(item.byteLength ?? 0)}
+              </span>
+            </div>
+            <div className="cloud-item-actions">
+              <button
+                className="button secondary"
+                aria-label={`Open ${item.title}`}
+                onClick={() => {
+                  enterViewer();
+                  controller.open(item.globalId);
+                }}
+              >
+                Open
+              </button>
+              <button
+                className="button secondary"
+                aria-label={`Download ${item.title}`}
+                disabled={busy}
+                onClick={act(async () => {
+                  const { blob, name } = await controller.download(item.globalId);
+                  downloadBlob(blob, name);
+                  notify('Download started. Check your downloads.');
+                })}
+              >
+                Download
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
 
   return (
     <section className="surface settings-section" aria-labelledby="autosync-title" ref={section}>
@@ -83,23 +150,28 @@ export function AutoSyncSection({
         </p>
       )}
 
-      <p>
-        Cloud access and export end on 6 December 2026 at 17:47 IST (12:17 UTC). Download your cloud
-        export before then.
-      </p>
+      {view.status !== 'local-only' && view.hosting && <HostingNotice hosting={view.hosting} />}
 
-      {/* Only useful before signing in: it explains how to sign in. */}
-      {view.entry === 'insiit' && !signedIn && (
-        <p className="notice" role="status">
-          You opened AnyRecall from INSIIT. INSIIT does not sign you in here. Set up Auto-sync to
-          sign in with your IITGN Google account.
-        </p>
-      )}
+      {/* Only useful before signing in, and where that is possible: it explains how. */}
+      {view.entry === 'insiit' &&
+        !signedIn &&
+        view.status !== 'unavailable' &&
+        view.status !== 'offline' && (
+          <p className="notice" role="status">
+            You opened AnyRecall from INSIIT. INSIIT does not sign you in here. Set up Auto-sync to
+            sign in with your IITGN Google account.
+          </p>
+        )}
       {view.status === 'local-only' && (
         <>
           <p>
             Local only. Your library stays on this device. Set up Auto-sync to contact the pilot
             service and sign in. Nothing uploads until you include your library.
+          </p>
+          {/* No server was asked, so nothing about one is known yet. */}
+          <p>
+            Cloud access and export end when the server closes. Once Auto-sync is set up, this page
+            says who runs the server and when it closes, if a date is set.
           </p>
           <button
             className="button secondary"
@@ -114,7 +186,14 @@ export function AutoSyncSection({
       {view.status === 'loading' && <p>Checking Auto-sync…</p>}
 
       {view.status === 'unavailable' && (
-        <p>Local only. Your library stays on this device. Auto-sync is not available here.</p>
+        <>
+          <p>
+            Local only. Your library stays on this device. The Auto-sync service cannot be reached.
+            If this device is offline, connect it and try again.
+          </p>
+          {keptOffline}
+          {tryAgain}
+        </>
       )}
 
       {view.status === 'offline' && (
@@ -123,56 +202,8 @@ export function AutoSyncSection({
             Offline. The sync service cannot be reached. Items you kept offline for {view.email}{' '}
             still open on this device.
           </p>
-          {view.cloudOnly.some((item) => view.offlineIds.includes(item.globalId)) && (
-            <>
-              <h3 id="kept-offline-title">Kept offline</h3>
-              <ul className="cloud-library" aria-labelledby="kept-offline-title">
-                {view.cloudOnly
-                  .filter((item) => view.offlineIds.includes(item.globalId))
-                  .map((item) => (
-                    <li key={item.globalId}>
-                      <div className="cloud-item-copy">
-                        <strong className="cloud-item-title">{item.title}</strong>
-                        <span className="item-meta">
-                          {kindNames[item.kind ?? ''] ?? 'Item'} · {bytes(item.byteLength ?? 0)}
-                        </span>
-                      </div>
-                      <div className="cloud-item-actions">
-                        <button
-                          className="button secondary"
-                          aria-label={`Open ${item.title}`}
-                          onClick={() => {
-                            enterViewer();
-                            controller.open(item.globalId);
-                          }}
-                        >
-                          Open
-                        </button>
-                        <button
-                          className="button secondary"
-                          aria-label={`Download ${item.title}`}
-                          disabled={busy}
-                          onClick={act(async () => {
-                            const { blob, name } = await controller.download(item.globalId);
-                            downloadBlob(blob, name);
-                            notify('Download started. Check your downloads.');
-                          })}
-                        >
-                          Download
-                        </button>
-                      </div>
-                    </li>
-                  ))}
-              </ul>
-            </>
-          )}
-          <button
-            className="button secondary"
-            disabled={busy}
-            onClick={act(() => controller.activate())}
-          >
-            Try again
-          </button>
+          {keptOffline}
+          {tryAgain}
         </>
       )}
 
@@ -267,9 +298,10 @@ export function AutoSyncSection({
             <>
               <p>
                 Nothing is uploaded until you include this device&apos;s library. Originals, titles,
-                extracted text and embeddings then go to your private Azure cloud library.
+                extracted text and embeddings then go to your private cloud library on this server.
                 Processing and search stay on your devices. Authorized project operators can access
-                cloud content. Read the <a href="#/privacy">Privacy Policy</a> and{' '}
+                cloud content, and so can whoever runs this server, unless it is end-to-end
+                encrypted. Read the <a href="#/privacy">Privacy Policy</a> and{' '}
                 <a href="#/terms">Terms and Conditions</a> before including your library.
               </p>
               <IncludeLibrary
@@ -296,7 +328,12 @@ export function AutoSyncSection({
             </p>
           )}
           {view.included && !view.needsResync && (
-            <EncryptionPanel controller={controller} encryption={view.encryption} notify={notify} />
+            <EncryptionPanel
+              key={view.epoch}
+              controller={controller}
+              encryption={view.encryption}
+              notify={notify}
+            />
           )}
           {view.conflicts.map((conflict) => (
             <p className="notice" key={`${conflict.title}-${conflict.remoteTitle}`}>
@@ -304,6 +341,14 @@ export function AutoSyncSection({
               device. Rename it here to keep one title.
             </p>
           ))}
+          {on && view.refused.length > 0 && (
+            <p className="notice">
+              {view.refused.length === 1
+                ? `The server did not accept “${view.refused[0]}”. It is`
+                : `The server did not accept ${view.refused.length} items, such as “${view.refused[0]}”. They are`}{' '}
+              still on this device. Choose Sync now to try again.
+            </p>
+          )}
           {view.cloudOnly.length > 0 && (
             <>
               <h3 id="cloud-library-title">In your cloud library</h3>
@@ -420,8 +465,8 @@ export function AutoSyncSection({
                   <button
                     className="button secondary"
                     disabled={busy}
-                    onClick={act(async () => {
-                      const summary = syncSummary(await controller.syncNow());
+                    onClick={sync(async () => {
+                      const summary = syncSummary(await controller.syncNow(true));
                       if (summary) notify(summary);
                     })}
                   >
@@ -431,7 +476,7 @@ export function AutoSyncSection({
                 <button
                   className="button secondary"
                   disabled={busy}
-                  onClick={act(() => controller.setPaused(!view.paused))}
+                  onClick={sync(() => controller.setPaused(!view.paused))}
                 >
                   {view.paused ? 'Resume sync' : 'Pause sync on this device'}
                 </button>
@@ -457,6 +502,7 @@ export function AutoSyncSection({
           <label className="sync-signout-choice">
             <input
               type="checkbox"
+              aria-describedby="signout-help"
               checked={removeLocalCopies}
               onChange={(e) => setRemoveLocalCopies(e.target.checked)}
             />
@@ -465,6 +511,10 @@ export function AutoSyncSection({
               this device
             </span>
           </label>
+          <p className="field-help" id="signout-help">
+            This device then no longer knows which of its items are in your cloud library. If you
+            include its library again later, they are uploaded again, next to the earlier copies.
+          </p>
           {view.included && !view.needsResync && (
             <div className="notice error">
               {confirming === 'vault' ? (

@@ -1,6 +1,9 @@
-import { lazy, Suspense, useCallback, useEffect, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { ArrowUpRight, Search, ShieldCheck, WifiOff, X } from 'lucide-react';
+import type { AddDraft } from '../app/addDraft';
 import type { AnyRecallServices } from '../app/services';
+import { useSaveLink } from '../app/saveLink';
+import { useShare } from '../app/useShare';
 import { useAnyRecall } from '../app/useAnyRecall';
 import { Add } from './Add';
 import { Viewer } from './Viewer';
@@ -13,11 +16,18 @@ import { useScreenChange } from './useScreenChange';
 import { useViewerHistory } from '../app/viewerHistory';
 import { getAutoSync } from '../../pilot/client/autosync';
 import { CloudViewer } from '../../pilot/ui/CloudViewer';
+import { SignInOffer } from '../../pilot/ui/SignInOffer';
 const Policy = lazy(() => import('./Policy').then((m) => ({ default: m.Policy })));
 export function App({ services }: { services: AnyRecallServices }) {
   const model = useAnyRecall(services);
   // Title, focus and scroll position follow the screen (see useScreenChange).
   useScreenChange(model.screen);
+  const saveLink = useSaveLink();
+  const { share, done: shareDone } = useShare();
+  const draft = useRef<AddDraft>(undefined);
+  // A policy leads back to where it was opened: Settings, or Add for a link's first-time visitor.
+  const cameFrom = useRef(model.screen);
+  if (!['privacy', 'terms'].includes(model.screen)) cameFrom.current = model.screen;
   // Pilot Auto-sync runs app-wide once signed in and opted in.
   useEffect(() => {
     void getAutoSync(services).start();
@@ -38,12 +48,17 @@ export function App({ services }: { services: AnyRecallServices }) {
   }, [openLocal, services]);
   // Back, Escape and the close button close either viewer the same way (see viewerHistory).
   const cloud = getAutoSync(services);
-  const cloudOpen = !!useSyncExternalStore(cloud.subscribe, cloud.getView).opened;
+  const cloudView = useSyncExternalStore(cloud.subscribe, cloud.getView);
+  const cloudOpen = !!cloudView.opened;
   const closeViewers = useCallback(() => {
     setOpenLocal(undefined);
     getAutoSync(services).closeViewer();
   }, [services, setOpenLocal]);
   useViewerHistory(!!openLocal || cloudOpen, closeViewers);
+  // On a phone the viewer covers the screen, and with it the note a link just filled in.
+  useEffect(() => {
+    if (saveLink.link) closeViewers();
+  }, [saveLink.link, closeViewers]);
   useEffect(() => {
     if (!cloudOpen) return;
     // The local viewer closes from the app's key handler; the cloud viewer closes here.
@@ -80,6 +95,15 @@ export function App({ services }: { services: AnyRecallServices }) {
     install,
     declineInstall,
   } = model;
+  // One offer at a time, on the Library only and never beside another notice.
+  const offer =
+    screen !== 'library' || update || error
+      ? undefined
+      : cloudView.signInOffer
+        ? 'sign-in'
+        : installOffer
+          ? 'install'
+          : undefined;
   if (screen === 'home') return <Landing />;
   // The class drives the visual state; aria-current exposes the same state to assistive technology.
   const current = (id: string) =>
@@ -204,8 +228,8 @@ export function App({ services }: { services: AnyRecallServices }) {
               </button>
             </div>
           )}
-          {/* One offer, never beside another notice; on Library it takes the setup banner's place. */}
-          {installOffer && !update && !error && screen === 'library' && (
+          {offer === 'sign-in' && <SignInOffer services={services} />}
+          {offer === 'install' && (
             <div className="notice install-offer">
               <span>Install AnyRecall for quick access and so your library is kept</span>
               <span className="button-row">
@@ -218,14 +242,29 @@ export function App({ services }: { services: AnyRecallServices }) {
               </span>
             </div>
           )}
-          {(screen === 'library' || screen === 'search') && <LibrarySearchScreen model={model} />}
+          {(screen === 'library' || screen === 'search') && (
+            <LibrarySearchScreen model={model} offering={!!offer} />
+          )}
           {screen === 'add' && (
-            <Add repository={repository} capture={services.capture} onSaved={saved} />
+            <Add
+              repository={repository}
+              capture={services.capture}
+              draft={draft}
+              link={saveLink.link}
+              onLinkDone={saveLink.done}
+              share={share}
+              onShareDone={shareDone}
+              onSaved={saved}
+              onFailed={(message) => {
+                setError(message);
+                window.scrollTo(0, 0);
+              }}
+            />
           )}
           {screen === 'settings' && <SettingsScreen model={model} />}
           {(screen === 'privacy' || screen === 'terms') && (
             <Suspense fallback={<p>Opening document…</p>}>
-              <Policy kind={screen} />
+              <Policy kind={screen} backToAdd={cameFrom.current === 'add'} />
             </Suspense>
           )}
           {!['library', 'search', 'add', 'settings', 'privacy', 'terms'].includes(screen) && (

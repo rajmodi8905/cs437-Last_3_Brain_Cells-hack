@@ -2,8 +2,9 @@
 // Serves the built PWA and hands /api to the API on one origin, as the hosted pilot will.
 import { createReadStream } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
-import type { RequestListener } from 'node:http';
+import type { IncomingMessage, RequestListener, ServerResponse } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -21,10 +22,11 @@ const MIME: Record<string, string> = {
 
 export function createStaticHandler(root: string, api: RequestListener): RequestListener {
   const rootPath = realpath(resolve(root));
-  const notFound = (res: Parameters<RequestListener>[1]) =>
+  const notFound = (res: ServerResponse) => {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }).end('Not found');
+  };
 
-  return async (req, res) => {
+  const serve = async (req: IncomingMessage, res: ServerResponse) => {
     const pathname = new URL(req.url ?? '/', 'http://pilot.local').pathname;
     if (pathname === '/api' || pathname.startsWith('/api/')) return api(req, res);
     if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -54,7 +56,16 @@ export function createStaticHandler(root: string, api: RequestListener): Request
         : 'no-cache',
       'x-content-type-options': 'nosniff',
     });
-    if (req.method === 'HEAD') return res.end();
-    createReadStream(file).pipe(res);
+    if (req.method === 'HEAD') {
+      res.end();
+      return;
+    }
+    // Closes the file too when the browser leaves halfway.
+    await pipeline(createReadStream(file), res);
+  };
+  return (req, res) => {
+    // Such as an address of only `//`, which cannot be read. Left uncaught, any error here would
+    // stop the server for everyone.
+    serve(req, res).catch(() => (res.headersSent ? res.destroy() : notFound(res)));
   };
 }

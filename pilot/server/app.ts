@@ -11,6 +11,7 @@ import {
   type PilotErrorCode,
   type WriteDecision,
 } from '../contract';
+import type { HostingInfo } from '../contract/hosting';
 import {
   MAX_SEALED_META_BYTES,
   newPairingCode,
@@ -25,9 +26,11 @@ import {
   validateVaultE2ee,
 } from '../contract/e2ee';
 import {
+  StorageFullError,
   VaultResetError,
   isSealed,
   publicItem,
+  publishDeletion,
   stagingKey,
   type AnyStoredItem,
   type ItemDescription,
@@ -108,6 +111,8 @@ export interface PilotServerOptions {
   devSigner?: (email: string) => string;
   /** Index versions accepted from devices; defaults to the pilot contract's list. */
   supportedIndexVersions?: readonly string[];
+  /** Who runs this server and until when; `/config` passes it on to the app. */
+  hosting?: HostingInfo;
   /** Enables `/auth/google/start` and `/auth/google/callback`. */
   google?: GoogleLoginOptions;
   limits?: Partial<RateLimits>;
@@ -175,6 +180,13 @@ export async function cleanUpPilot(options: {
   });
   for (const upload of abandoned)
     for (const n of upload.chunks) await options.objects.delete(stagingKey(upload.uploadId, n));
+  // Parts that outlived their upload: the server stopped right after it finished, or the database
+  // was restored from an older backup and does not know it. Its row always comes before its parts.
+  const parts = Map.groupBy(await options.objects.list('staging/'), (key) => key.split('/')[1]);
+  for (const [uploadId, keys] of parts) {
+    const upload = await options.store.getUpload(uploadId);
+    if (!upload || upload.result) for (const key of keys) await options.objects.delete(key);
+  }
   return { abandonedUploads: abandoned.length };
 }
 
@@ -694,8 +706,14 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
     for (const key of [existing.objectKey, existing.indexObjectKey])
       if (key && key !== objectKey && key.startsWith(`${ownerKey}/`))
         await afterCommit(res, () => objects.delete(key));
-    for (const key of parts) await objects.delete(key);
+    for (const key of parts) await afterCommit(res, () => objects.delete(key));
     return published;
+  }
+
+  /** Forgets an item's unfinished uploads; the parts that arrived go once that has committed. */
+  async function dropUploads(res: ServerResponse, ownerKey: string, globalId: string) {
+    for (const { uploadId, chunks } of await store.dropUploads(ownerKey, globalId))
+      for (const n of chunks) await afterCommit(res, () => objects.delete(stagingKey(uploadId, n)));
   }
 
   /** The account's unexpired pairing; another account's, or an expired one, is not found. */
@@ -1031,7 +1049,10 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
     }
 
     if (path === '/config' && method === 'GET') {
-      return send(res, 200, { signIn: options.devSigner ? 'dev' : 'google' });
+      return send(res, 200, {
+        signIn: options.devSigner ? 'dev' : 'google',
+        ...(options.hosting ? { hosting: options.hosting } : {}),
+      });
     }
 
     if (path === '/dev/token' && method === 'POST') {
@@ -1066,6 +1087,7 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
       // Every pass learns whether the library is encrypted before it sends anything.
       const e2ee = await store.vaultE2ee(session.ownerKey);
       return send(res, 200, {
+        history: await store.history(),
         ...(await store.changesAfter(session.ownerKey, after)),
         ...(e2ee ? { e2ee } : {}),
       });
@@ -1120,6 +1142,9 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
           await checkReseal(session.ownerKey, existing, declared.reseal.expectedRevision);
           replaced = existing.byteLength + (existing.indexBytes ?? 0);
         } else if (existing) throw new ApiError('INVALID_INPUT', 'This item already exists.');
+        // Only the device that saved an item uploads it, so an earlier try is one it gave up, for
+        // example after a restart. That one must not keep taking up the quota.
+        else await dropUploads(res, session.ownerKey, globalId);
         if (
           (await store.committedBytes(session.ownerKey)) - replaced + declared.byteLength >
           options.quotaBytes
@@ -1186,7 +1211,8 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
         let length = 0;
         for (const key of parts) {
           const part = await objects.get(key);
-          if (!part) throw new ApiError('INVALID_INPUT', 'A chunk is missing; send it again.');
+          // The disk was put back to an earlier copy. The device then sends the file again.
+          if (!part) throw new ApiError('NOT_FOUND', 'A part of this upload is gone; start again.');
           hash.update(part);
           length += part.length;
         }
@@ -1221,7 +1247,8 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
         await store.publish(session.ownerKey, item, epoch);
         const published = publicItem(item);
         await store.finishUpload(upload.uploadId, published);
-        for (const key of parts) await objects.delete(key);
+        // The parts stay until the item is safe: if the commit fails, a retry still needs them.
+        for (const key of parts) await afterCommit(res, () => objects.delete(key));
         return { status: 200, body: { item: published } };
       });
       return send(res, result.status, result.body);
@@ -1232,8 +1259,23 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
       const body = await readJson(req);
       const opId = opIdOf(body);
       const epoch = await requireEpoch(session.ownerKey, body);
+      const globalId = match[1];
+      // By folder, not by the item's row: a database restored from an older backup does not know
+      // items saved since, but their files are still there.
+      const removeFiles = async () => {
+        if (!UUID_V4.test(globalId)) return;
+        for (const key of await objects.list(`${session.ownerKey}/${epoch}/${globalId}/`))
+          await objects.delete(key);
+      };
       const result = await idempotent(session.ownerKey, opId, async () => {
-        const current = await findItem(session.ownerKey, match![1]);
+        const current = await findItem(session.ownerKey, globalId);
+        if (method === 'DELETE') {
+          await dropUploads(res, session.ownerKey, globalId);
+          // Answered, not thrown: that would undo the line above and leave the files below.
+          if (!current) return { status: 404, body: errorBody('NOT_FOUND', 'Item not found.') };
+          if (current.deleted)
+            return { status: 410, body: errorBody('ITEM_DELETED', 'This item was deleted.') };
+        }
         if (!current) throw new ApiError('NOT_FOUND', 'Item not found.');
         const write = (
           method === 'DELETE'
@@ -1254,44 +1296,28 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
         }
         const revision = decision.nextRevision;
         let next: AnyStoredItem;
-        if (isSealed(current))
-          next =
-            write.type === 'delete'
-              ? // A sealed tombstone keeps nothing but identity: no wrapped key, no ciphertext.
-                { globalId: current.globalId, revision, deleted: true, byteLength: 0 }
-              : {
-                  ...current,
-                  revision,
-                  sealed: {
-                    ...current.sealed!,
-                    sealedMeta: body.sealedMeta as string,
-                    metaRevision: body.metaRevision as number,
-                  },
-                };
-        else
-          next =
-            write.type === 'delete'
-              ? {
-                  ...current,
-                  revision,
-                  deleted: true,
-                  objectKey: undefined,
-                  indexObjectKey: undefined,
-                  indexBytes: undefined,
-                  index: undefined,
-                }
-              : { ...current, revision, title: write.title };
-        await store.publish(session.ownerKey, next, epoch);
-        // Blobs go only after the tombstone has committed: if publishing or the commit fails,
-        // the item and its original stay readable everywhere, and a retried delete finishes
-        // the job.
-        if (write.type === 'delete') {
-          for (const key of [current.objectKey, current.indexObjectKey])
-            if (key?.startsWith(`${session.ownerKey}/`))
-              await afterCommit(res, () => objects.delete(key));
+        if (write.type === 'delete')
+          next = await publishDeletion(store, session.ownerKey, current, revision, epoch);
+        else {
+          next = isSealed(current)
+            ? {
+                ...current,
+                revision,
+                sealed: {
+                  ...current.sealed!,
+                  sealedMeta: body.sealedMeta as string,
+                  metaRevision: body.metaRevision as number,
+                },
+              }
+            : { ...current, revision, title: write.title };
+          await store.publish(session.ownerKey, next, epoch);
         }
         return { status: 200, body: { item: publicItem(next) } };
       });
+      // Blobs go only after the tombstone has committed: if publishing or the commit fails, the
+      // item and its original stay readable everywhere, and a retried delete finishes the job. So
+      // does a repeated one, whose first try may have stopped right after the commit.
+      if (method === 'DELETE') await afterCommit(res, removeFiles);
       return send(res, result.status, result.body);
     }
 
@@ -1619,6 +1645,16 @@ export function createPilotHandler(options: PilotServerOptions): RequestListener
           cause.headers,
         );
       console.error('Pilot API error', cause);
+      // Retryable, so a waiting upload stays queued on the device until the operator makes room.
+      if (cause instanceof StorageFullError)
+        return send(
+          res,
+          507,
+          errorBody(
+            'INTERNAL_ERROR',
+            'The server has no room for new files right now. Yours stay on this device and are sent later.',
+          ),
+        );
       send(res, 500, errorBody('INTERNAL_ERROR', 'Something went wrong. Try again.'));
     });
   };

@@ -46,6 +46,13 @@ The local deepmerge security fork has explicit provenance, MIT license and explo
 
 Select and authorize the host, review its actual logging/policy facts, publish the verified artifact, validate behavior at the hosted origin and record rollout/user feedback. No hosted URL, host-specific result or outside-group user count is asserted before that phase. See [deployment preparation](../implementation/deployment.md).
 
+## Since the baseline
+
+The results above are from 3 November. The latest counts are in the [main README](../../README.md). Two later tests were done by hand:
+
+- [Campus server set up, lost, restored and measured](2026-12-27-campus-server.md), 27 December.
+- [AnyRecall opened from a real INSIIT build on a phone](2026-12-29-insiit-phone.md), 29 December.
+
 ## Historical evidence
 
 The following records document how the verified baseline was reached. Their older counts, failures, unexecuted experiments and then-open tasks are historical snapshots, not the current acceptance backlog:

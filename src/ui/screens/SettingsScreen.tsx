@@ -208,7 +208,7 @@ export function SettingsScreen({ model }: { model: AnyRecallModel }) {
           <p>
             AnyRecall is a student project by Raj, Chaitanya and Nakshatra. It is not an official
             IITGN service. Local only keeps a separate library on each device. Optional Auto-sync
-            shares included content through your private Azure cloud library.
+            shares included content through your private cloud library.
           </p>
           <a className="settings-policy" href="#/privacy">
             Privacy Policy <ChevronRight size={17} />

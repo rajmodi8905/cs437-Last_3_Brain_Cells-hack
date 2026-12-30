@@ -1,5 +1,9 @@
 # AnyRecall automated Azure deployment
 
+**The Azure pilot ended on 6 December 2026, so a release can no longer succeed.** `pilot/deploy/deploy-release.sh` refuses any date after the deadline, and the VM is off. Automatic deployment has been switched off since 29 December 2026: the repository variable `PILOT_AUTO_DEPLOY_ENABLED` is `false`, so a merge to `main` publishes no image and starts no release.
+
+The rest of this page describes the pipeline as it ran. For a server without Azure, see [campus-hosting.md](docs/pilot/campus-hosting.md).
+
 This is the operating guide for the GitHub-to-Azure pilot release pipeline. It is deliberately specific about what is set up and proven versus what is still open. It replaces neither the Azure runtime runbook in [`docs/pilot/deployment.md`](docs/pilot/deployment.md) nor the normal review process.
 
 ## Status — 10 November 2026, Asia/Kolkata

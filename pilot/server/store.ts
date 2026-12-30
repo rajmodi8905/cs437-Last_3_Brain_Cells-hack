@@ -1,5 +1,5 @@
-// Storage boundary for the pilot API. Memory implementations back the tests; PostgreSQL and
-// Azure Blob implementations must keep the same guarantees (see docs/pilot/protocol.md).
+// Storage boundary for the pilot API. Memory implementations back the tests; PostgreSQL, Azure
+// Blob and plain-folder implementations must keep the same guarantees (docs/pilot/protocol.md).
 import type { CloudItem } from '../contract';
 import type { SealedIndexDescriptor, SealedItemFields, VaultE2eeSettings } from '../contract/e2ee';
 
@@ -95,11 +95,28 @@ export interface UploadRecord {
 
 export const stagingKey = (uploadId: string, n: number) => `staging/${uploadId}/${n}`;
 
+/** An upload that will not be finished, with the numbers of the chunks it had received. */
+export interface AbandonedUpload {
+  uploadId: string;
+  chunks: number[];
+}
+
 /** Thrown by `publish` when the account's cloud library was reset since the caller checked. */
 export class VaultResetError extends Error {
   constructor() {
     super('The cloud library was reset.');
     this.name = 'VaultResetError';
+  }
+}
+
+/**
+ * Thrown by an object store that has no room for another file. What is stored stays as it was;
+ * devices keep the file and send it again later.
+ */
+export class StorageFullError extends Error {
+  constructor(options?: ErrorOptions) {
+    super('The storage disk has no room for another file.', options);
+    this.name = 'StorageFullError';
   }
 }
 
@@ -142,6 +159,8 @@ export interface PilotStore {
   getItem(ownerKey: string, globalId: string): Promise<StoredItem | undefined>;
   /** Any item, plain or encrypted. */
   getAnyItem(ownerKey: string, globalId: string): Promise<AnyStoredItem | undefined>;
+  /** The account's epoch and all its items, deleted ones too; undefined if it has no library. */
+  library(ownerKey: string): Promise<{ epoch: number; items: AnyStoredItem[] } | undefined>;
   /** The vault's encryption settings for its current epoch, if encryption is on. */
   vaultE2ee(ownerKey: string): Promise<VaultE2eeSettings | undefined>;
   /**
@@ -160,9 +179,9 @@ export interface PilotStore {
   updatePairing(pairing: PairingRecord): Promise<void>;
   deletePairing(pairingId: string): Promise<void>;
   /**
-   * After an item was sealed in place: rewrites its earlier change-feed entries to `item` and
-   * drops the saved operation results and finished uploads that still describe it in plain
-   * text, except the upload `keepUploadId` that sealed it.
+   * After an item was sealed in place or deleted: rewrites its earlier change-feed entries to
+   * `item` and drops the saved operation results and finished uploads that still describe it,
+   * except the upload `keepUploadId` that sealed it (empty after a deletion).
    */
   forgetPlaintext(
     ownerKey: string,
@@ -182,6 +201,8 @@ export interface PilotStore {
   ): Promise<void>;
   createUpload(upload: UploadRecord): Promise<void>;
   getUpload(uploadId: string): Promise<UploadRecord | undefined>;
+  /** Forgets the unfinished uploads of one item; returns their chunks so they can be deleted. */
+  dropUploads(ownerKey: string, globalId: string): Promise<AbandonedUpload[]>;
   /** Notes that chunk `n` is stored; repeating it is harmless. */
   recordChunk(uploadId: string, n: number): Promise<void>;
   /** Received chunk numbers in ascending order. */
@@ -195,23 +216,24 @@ export interface PilotStore {
   publish(ownerKey: string, item: AnyStoredItem, epoch: number): Promise<Change>;
   changesAfter(ownerKey: string, after: number): Promise<{ cursor: number; changes: Change[] }>;
   /**
+   * An ID that changes whenever this data may have gone back to an earlier state, as after a
+   * backup was restored. Devices then compare their whole library with the server again.
+   */
+  history(): Promise<string>;
+  /**
    * Removes the account's cloud library: forgets its items, change feed, saved results,
    * unfinished uploads, encryption settings and pairings and moves to a new epoch. Returns the removed items and the abandoned
    * uploads' received chunks so their objects can be deleted.
    */
-  resetVault(ownerKey: string): Promise<{
-    epoch: number;
-    removed: AnyStoredItem[];
-    abandoned: { uploadId: string; chunks: number[] }[];
-  }>;
+  resetVault(
+    ownerKey: string,
+  ): Promise<{ epoch: number; removed: AnyStoredItem[]; abandoned: AbandonedUpload[] }>;
   /**
    * Deletes sessions, sign-in attempts and pairings that expired by `now`, unfinished uploads begun before
    * `abandonedBefore`, finished uploads begun before `finishedBefore` and operation results
    * saved before `responsesBefore`. Returns the abandoned uploads' chunks to delete.
    */
-  cleanUp(
-    cutoffs: CleanUpCutoffs,
-  ): Promise<{ abandoned: { uploadId: string; chunks: number[] }[] }>;
+  cleanUp(cutoffs: CleanUpCutoffs): Promise<{ abandoned: AbandonedUpload[] }>;
 }
 
 export interface CleanUpCutoffs {
@@ -252,3 +274,24 @@ export const publicItem = (item: AnyStoredItem): Change['item'] => {
   } = item;
   return visible;
 };
+
+/**
+ * Deletes an item for every device and returns what stays of it: its ID and revision, so that no
+ * device can bring it back, and for a readable item its kind. Its title, source and hash go, also
+ * from earlier changes and saved results. The caller deletes its objects once this has committed.
+ */
+export async function publishDeletion(
+  store: PilotStore,
+  ownerKey: string,
+  item: AnyStoredItem,
+  revision: number,
+  epoch: number,
+): Promise<AnyStoredItem> {
+  const gone = { globalId: item.globalId, revision, deleted: true, byteLength: 0 };
+  const tombstone: AnyStoredItem = isSealed(item)
+    ? gone
+    : { ...gone, kind: item.kind, title: '', mimeType: '', contentSha256: '', createdAt: 0 };
+  await store.publish(ownerKey, tombstone, epoch);
+  await store.forgetPlaintext(ownerKey, item.globalId, publicItem(tombstone), '');
+  return tombstone;
+}
